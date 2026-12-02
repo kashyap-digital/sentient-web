@@ -1,0 +1,38 @@
+name: Deploy Sentient WebApp to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Enable Corepack / Yarn
+        run: corepack enable || npm i -g yarn@1.22.19
+
+      - name: Install dependencies
+        run: yarn install --network-timeout 120000
+
+      - name: Build static export for Cloudflare Pages
+        env:
+          BUILD_MODE: export
+          BUILD_APP: "1"
+        run: yarn export
+
+      - name: Deploy ./out to Cloudflare Pages
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+        run: npx --yes wrangler@3 pages deploy out --project-name=sentient-web --branch=main --commit-dirty=true

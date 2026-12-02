@@ -28,7 +28,9 @@ jobs:
         env:
           BUILD_MODE: export
           BUILD_APP: "1"
-        run: yarn export
+        run: |
+          rm -rf app/api
+          yarn export
 
       - name: Deploy ./out to Cloudflare Pages
         env:

@@ -22,11 +22,18 @@ const nextConfig = {
 
     config.resolve.fallback = {
       child_process: false,
+      fs: false,
+      path: false,
+      bufferutil: false,
+      "utf-8-validate": false,
     };
 
     return config;
   },
   output: mode,
+  eslint: {
+    ignoreDuringBuilds: mode === "export",
+  },
   images: {
     unoptimized: mode === "export",
   },

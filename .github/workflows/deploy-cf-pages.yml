@@ -13,28 +13,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 20
-
-      - name: Enable Corepack / Yarn
-        run: corepack enable || npm i -g yarn@1.22.19
+          cache: pnpm
 
       - name: Install dependencies
-        run: yarn install --network-timeout 120000
+        run: pnpm install --no-frozen-lockfile
 
-      - name: Build static export for Cloudflare Pages
-        env:
-          BUILD_MODE: export
-          BUILD_APP: "1"
-        run: |
-          rm -rf app/api
-          yarn export
+      - name: Typecheck & build static Vite bundle
+        run: pnpm run typecheck && pnpm run build
 
-      - name: Deploy ./out to Cloudflare Pages
+      - name: Deploy ./dist to Cloudflare Pages
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_EMAIL: ${{ secrets.CLOUDFLARE_EMAIL }}
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
-        run: npx --yes wrangler@3 pages deploy out --project-name=sentient-web --branch=main --commit-dirty=true
+        run: npx --yes wrangler@3 pages deploy dist --project-name=sentient-web --branch=main --commit-dirty=true

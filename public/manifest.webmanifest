@@ -1,0 +1,17 @@
+{
+  "name": "Sentient AI",
+  "short_name": "Sentient",
+  "description": "Personal Agentic AI Assistant powered by Cloudflare + Render",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#191816",
+  "theme_color": "#191816",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

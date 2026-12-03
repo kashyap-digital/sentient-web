@@ -1,0 +1,340 @@
+import { PublishPack, ScheduleItem, SkillInfo, ThemeOption } from "../types";
+
+export const DEFAULT_GATEWAY_URL =
+  "https://ai-gateway.shashikantkashyap900.workers.dev";
+
+export const THEMES: ThemeOption[] = [
+  {
+    id: "claude-dark",
+    label: "Claude Warm",
+    dot: "#d97757",
+    metaColor: "#191816",
+    desc: "Warm charcoal & coral",
+  },
+  {
+    id: "chatgpt-dark",
+    label: "ChatGPT Slate",
+    dot: "#10a37f",
+    metaColor: "#212121",
+    desc: "Crisp neutral dark",
+  },
+  {
+    id: "aurora",
+    label: "Midnight Aurora",
+    dot: "#f38020",
+    metaColor: "#090d16",
+    desc: "Deep slate & glow",
+  },
+  {
+    id: "sakura",
+    label: "Kawaii Sakura",
+    dot: "#f472b6",
+    metaColor: "#130b1a",
+    desc: "Plum dusk & rose",
+  },
+  {
+    id: "daylight",
+    label: "Claude Daylight",
+    dot: "#c96442",
+    metaColor: "#faf9f5",
+    desc: "Warm alabaster light",
+  },
+];
+
+export const CORE_MODEL_IDS = [
+  "auto",
+  "coding",
+  "agent",
+  "assistant",
+  "text",
+  "skill:code-review",
+  "skill:story-craft",
+  "skill:researcher",
+  "skill:intent-analyst",
+  "skill:deep-analysis",
+  "@cf/qwen/qwen3.8-27b",
+  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+];
+
+function authHeaders(token: string) {
+  return {
+    "Content-Type": "application/json",
+    ...(token ? { Authorization: `Bearer ${token.trim()}` } : {}),
+  };
+}
+
+export async function fetchModels(baseUrl: string, token: string): Promise<string[]> {
+  if (!token) return CORE_MODEL_IDS;
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/models`, {
+      headers: authHeaders(token),
+    });
+    if (!res.ok) return CORE_MODEL_IDS;
+    const j = (await res.json()) as { data?: Array<{ id: string }> };
+    const remote = (j.data || []).map((m) => m.id).filter(Boolean);
+    const merged = Array.from(new Set([...CORE_MODEL_IDS, ...remote]));
+    return merged.slice(0, 150);
+  } catch {
+    return CORE_MODEL_IDS;
+  }
+}
+
+export async function fetchSkills(baseUrl: string, token: string): Promise<SkillInfo[]> {
+  if (!token) return [];
+  try {
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills`, {
+      headers: authHeaders(token),
+    });
+    if (!res.ok) return [];
+    const j = (await res.json()) as { skills?: SkillInfo[] };
+    return j.skills || [];
+  } catch {
+    return [];
+  }
+}
+
+export interface StreamHandlers {
+  onDelta: (textChunk: string, reasoningChunk: string) => void;
+  onMeta?: (meta: string) => void;
+}
+
+export async function streamChatCompletion(
+  baseUrl: string,
+  token: string,
+  payload: {
+    model: string;
+    persona: "kawaii" | "off";
+    skill?: string;
+    messages: Array<{ role: string; content: unknown }>;
+  },
+  handlers: StreamHandlers,
+  signal?: AbortSignal,
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/chat/completions`, {
+    method: "POST",
+    headers: authHeaders(token),
+    signal,
+    body: JSON.stringify({
+      model: payload.model || "auto",
+      persona: payload.persona,
+      ...(payload.skill && payload.skill !== "auto" ? { skill: payload.skill } : {}),
+      stream: true,
+      messages: payload.messages,
+    }),
+  });
+
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => ({}));
+    throw new Error(
+      (errJson as { error?: { message?: string } })?.error?.message ||
+        `HTTP ${res.status}`,
+    );
+  }
+
+  const prov = res.headers.get("x-gateway-provider") || "gateway";
+  const mdl = res.headers.get("x-gateway-model") || payload.model || "auto";
+  handlers.onMeta?.(`${prov} / ${mdl}`);
+
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error("Empty response stream");
+
+  const dec = new TextDecoder();
+  let buf = "";
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n");
+    buf = lines.pop() || "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) continue;
+      const data = line.slice(5).trim();
+      if (data === "[DONE]") return;
+      try {
+        const parsed = JSON.parse(data) as {
+          choices?: Array<{
+            delta?: {
+              content?: string;
+              reasoning?: string;
+              reasoning_content?: string;
+            };
+          }>;
+        };
+        const delta = parsed.choices?.[0]?.delta;
+        if (!delta) continue;
+        const r = delta.reasoning || delta.reasoning_content || "";
+        const c = delta.content || "";
+        if (r || c) handlers.onDelta(c, r);
+      } catch {
+        // skip partial JSON chunk
+      }
+    }
+  }
+}
+
+export async function runAgentLoop(
+  baseUrl: string,
+  token: string,
+  payload: {
+    skill?: string;
+    messages: Array<{ role: string; content: unknown }>;
+  },
+  signal?: AbortSignal,
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/agent/run`, {
+    method: "POST",
+    headers: authHeaders(token),
+    signal,
+    body: JSON.stringify({
+      messages: payload.messages,
+      group: "agent",
+      ...(payload.skill && payload.skill !== "auto" ? { skill: payload.skill } : {}),
+      max_steps: 5,
+    }),
+  });
+  const j = await res.json();
+  if (!res.ok) {
+    throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  }
+  return j as {
+    reply?: string;
+    provider?: string;
+    model?: string;
+    steps?: number;
+    toolTrace?: Array<{ tool: string; durationMs?: number }>;
+  };
+}
+
+export async function generateImage(baseUrl: string, token: string, prompt: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/pics`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ prompt }),
+  });
+  const j = await res.json();
+  if (!res.ok || !j?.data?.[0]?.b64_json) {
+    throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  }
+  const mime = j.data[0].mime_type || "image/png";
+  const prov = res.headers.get("x-gateway-provider") || "pics";
+  const mdl = res.headers.get("x-gateway-model") || "flux";
+  return {
+    dataUrl: `data:${mime};base64,${j.data[0].b64_json}`,
+    meta: `${prov} / ${mdl}`,
+  };
+}
+
+export async function fetchStatus(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/status`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j as Record<string, unknown>;
+}
+
+export async function fetchSchedules(baseUrl: string, token: string): Promise<ScheduleItem[]> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/schedules`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.schedules || [];
+}
+
+export async function runSchedule(baseUrl: string, token: string, id: string) {
+  const res = await fetch(
+    `${baseUrl.replace(/\/+$/, "")}/v1/admin/schedules/${encodeURIComponent(id)}/run`,
+    { method: "POST", headers: authHeaders(token), body: "{}" },
+  );
+  return res.json();
+}
+
+export async function saveSchedule(
+  baseUrl: string,
+  token: string,
+  sched: Partial<ScheduleItem> & { input?: string; notifyTelegram?: boolean },
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/schedules`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(sched),
+  });
+  return res.json();
+}
+
+export async function deleteSchedule(baseUrl: string, token: string, id: string) {
+  const res = await fetch(
+    `${baseUrl.replace(/\/+$/, "")}/v1/admin/schedules/${encodeURIComponent(id)}`,
+    { method: "DELETE", headers: authHeaders(token) },
+  );
+  return res.json();
+}
+
+export async function generatePublishPack(
+  baseUrl: string,
+  token: string,
+  payload: {
+    chapterNumber?: number | null;
+    title: string;
+    content: string;
+    notifyTelegram?: boolean;
+  },
+): Promise<PublishPack> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/publish-prep`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  const j = await res.json();
+  if (!res.ok || !j.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.pack;
+}
+
+export async function checkTelegramWebhook(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/telegram/webhook`, {
+    headers: authHeaders(token),
+  });
+  return res.json();
+}
+
+export async function registerTelegramWebhook(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/telegram/webhook`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: "{}",
+  });
+  return res.json();
+}
+
+export async function compressImageFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Failed to read image"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("Invalid image"));
+      img.onload = () => {
+        const maxSide = 1280;
+        let w = img.width;
+        let h = img.height;
+        if (w > maxSide || h > maxSide) {
+          const ratio = maxSide / Math.max(w, h);
+          w = Math.round(w * ratio);
+          h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        ctx?.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL("image/jpeg", 0.84));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}

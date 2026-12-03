@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   ExternalLink,
+  FolderKanban,
   KeyRound,
   Play,
   Plug,
@@ -17,7 +18,18 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { PublishPack, RemoteMcpInfo, ScheduleItem, SkillInfo, ThemeId } from "../types";
+import {
+  ChatSession,
+  CustomPersonality,
+  GlobalContextConfig,
+  ProjectItem,
+  PublishPack,
+  RemoteMcpInfo,
+  ScheduleItem,
+  SkillInfo,
+  ThemeId,
+} from "../types";
+import { WorkspaceContextPanel } from "./WorkspaceContextPanel";
 import {
   RenderBridgeInfo,
   THEMES,
@@ -48,7 +60,7 @@ import {
   triggerFullStackSync,
 } from "../lib/gateway";
 
-export type StudioTabId = "connect" | "extensions" | "telemetry" | "publish" | "cron" | "telegram";
+export type StudioTabId = "connect" | "projects" | "extensions" | "telemetry" | "publish" | "cron" | "telegram";
 
 interface StudioModalProps {
   openTab: StudioTabId | null;
@@ -61,6 +73,21 @@ interface StudioModalProps {
   activeMcps?: string[];
   onToggleChatMcp?: (id: string) => void;
   onExtensionsUpdated?: () => void;
+  projects: ProjectItem[];
+  onSaveProject: (proj: ProjectItem) => void;
+  onDeleteProject: (id: string) => void;
+  personalities: CustomPersonality[];
+  onSavePersonality: (pers: CustomPersonality) => void;
+  onDeletePersonality: (id: string) => void;
+  globalContext: GlobalContextConfig;
+  onChangeGlobalContext: (next: GlobalContextConfig) => void;
+  activeChat?: ChatSession;
+  onAssignProject?: (projectId: string | null) => void;
+  onSelectPersonality?: (personalityId: string) => void;
+  onChangeChatContext?: (text: string) => void;
+  models: string[];
+  skills: SkillInfo[];
+  onNotify: (msg: string) => void;
 }
 
 export function StudioModal({
@@ -74,6 +101,21 @@ export function StudioModal({
   activeMcps = [],
   onToggleChatMcp,
   onExtensionsUpdated,
+  projects,
+  onSaveProject,
+  onDeleteProject,
+  personalities,
+  onSavePersonality,
+  onDeletePersonality,
+  globalContext,
+  onChangeGlobalContext,
+  activeChat,
+  onAssignProject,
+  onSelectPersonality,
+  onChangeChatContext,
+  models,
+  skills,
+  onNotify,
 }: StudioModalProps) {
   const [tab, setTab] = useState<StudioTabId>(openTab || "connect");
   const [draftUrl, setDraftUrl] = useState(baseUrl);
@@ -228,6 +270,7 @@ export function StudioModal({
         >
           {[
             { id: "connect", label: "Connect & Themes", icon: KeyRound },
+            { id: "projects", label: "Projects & Context", icon: FolderKanban },
             { id: "extensions", label: "MCP & Skills", icon: Plug },
             { id: "telemetry", label: "Telemetry & Logs", icon: Activity },
             { id: "publish", label: "Novel Publish", icon: BookOpen },
@@ -680,6 +723,26 @@ export function StudioModal({
                 ))}
               </div>
             </div>
+          )}
+
+          {tab === "projects" && (
+            <WorkspaceContextPanel
+              projects={projects}
+              onSaveProject={onSaveProject}
+              onDeleteProject={onDeleteProject}
+              personalities={personalities}
+              onSavePersonality={onSavePersonality}
+              onDeletePersonality={onDeletePersonality}
+              globalContext={globalContext}
+              onChangeGlobalContext={onChangeGlobalContext}
+              activeChat={activeChat}
+              onAssignProject={onAssignProject}
+              onSelectPersonality={onSelectPersonality}
+              onChangeChatContext={onChangeChatContext}
+              models={models}
+              skills={skills}
+              onNotify={onNotify}
+            />
           )}
 
           {tab === "extensions" && (

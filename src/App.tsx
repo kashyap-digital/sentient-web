@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  FolderKanban,
   Menu,
   Palette,
   PanelLeftOpen,
@@ -14,7 +15,27 @@ import {
   Volume2,
   Wrench,
 } from "lucide-react";
-import { Attachment, ChatMessage, ChatSession, SkillInfo, ThemeId } from "./types";
+import {
+  Attachment,
+  ChatMessage,
+  ChatSession,
+  CustomPersonality,
+  GlobalContextConfig,
+  ProjectItem,
+  SkillInfo,
+  ThemeId,
+} from "./types";
+import {
+  BUILTIN_PERSONALITIES,
+  STORAGE_GLOBAL_CONTEXT,
+  STORAGE_PERSONALITIES,
+  STORAGE_PROJECTS,
+  buildSystemContextBlock,
+  loadCustomPersonalities,
+  loadGlobalContext,
+  loadProjects,
+  resolvePersonalityId,
+} from "./lib/workspace";
 import {
   CORE_MODEL_IDS,
   DEFAULT_GATEWAY_URL,
@@ -92,6 +113,10 @@ export function App() {
   const [activeId, setActiveId] = useState<string>(() => chats[0]?.id || "");
   const [models, setModels] = useState<string[]>(CORE_MODEL_IDS);
   const [skills, setSkills] = useState<SkillInfo[]>([]);
+  const [projects, setProjects] = useState<ProjectItem[]>(loadProjects);
+  const [personalities, setPersonalities] = useState<CustomPersonality[]>(loadCustomPersonalities);
+  const [globalContext, setGlobalContext] = useState<GlobalContextConfig>(loadGlobalContext);
+  const [selectedProjectFilter, setSelectedProjectFilter] = useState<string | null>(null);
 
   const [input, setInput] = useState("");
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -123,6 +148,18 @@ export function App() {
       // quota exceeded ignore
     }
   }, [chats]);
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_PROJECTS, JSON.stringify(projects)); } catch {}
+  }, [projects]);
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_PERSONALITIES, JSON.stringify(personalities)); } catch {}
+  }, [personalities]);
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_GLOBAL_CONTEXT, JSON.stringify(globalContext)); } catch {}
+  }, [globalContext]);
 
   // Apply theme & meta theme-color
   useEffect(() => {
@@ -168,9 +205,15 @@ export function App() {
 
   function handleNewChat() {
     const nc = makeChat();
+    const targetProjId = selectedProjectFilter ?? activeChat?.projectId ?? null;
+    const proj = targetProjId ? projects.find((p) => p.id === targetProjId) : null;
     if (activeChat) {
-      nc.model = activeChat.model;
-      nc.persona = activeChat.persona;
+      nc.model = proj?.defaultModel || activeChat.model;
+      nc.skill = proj?.defaultSkill || activeChat.skill;
+      const persId = proj?.defaultPersonalityId || activeChat.personalityId;
+      nc.personalityId = persId;
+      nc.persona = persId ? (persId === "kawaii" ? "kawaii" : "off") : activeChat.persona;
+      nc.projectId = targetProjId;
       nc.agentic = activeChat.agentic;
     }
     setChats((prev) => [nc, ...prev]);
@@ -304,7 +347,16 @@ export function App() {
       createdAt: Date.now(),
     };
 
+    const systemContext = buildSystemContextBlock({
+      chat: activeChat,
+      projects,
+      personalities,
+      globalContext,
+    });
+    const effectivePersId = resolvePersonalityId(activeChat);
+
     const apiMessages = [
+      ...(systemContext ? [{ role: "system", content: systemContext }] : []),
       ...activeChat.messages.map((m) => {
         if (m.role === "user" && m.images?.length) {
           return {
@@ -370,7 +422,7 @@ export function App() {
           token,
           {
             model: activeChat.model,
-            persona: activeChat.persona,
+            persona: effectivePersId === "kawaii" ? "kawaii" : "off",
             skill: activeChat.skill,
             messages: apiMessages,
           },
@@ -437,6 +489,9 @@ export function App() {
         onCycleTheme={cycleTheme}
         connected={Boolean(token)}
         onOpenStudio={(t) => setStudioTab(t)}
+        projects={projects}
+        selectedProjectId={selectedProjectFilter}
+        onSelectProjectFilter={setSelectedProjectFilter}
       />
 
       <main className="flex-1 flex flex-col min-w-0 h-full relative">
@@ -490,6 +545,25 @@ export function App() {
                 </option>
               ))}
             </select>
+
+            {projects.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setStudioTab("projects")}
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border text-xs max-w-[150px] truncate transition"
+                style={{
+                  background: activeChat.projectId ? "var(--accent-soft)" : "var(--surface)",
+                  borderColor: activeChat.projectId ? "var(--accent)" : "var(--border)",
+                  color: activeChat.projectId ? "var(--accent)" : "var(--muted)",
+                }}
+                title="Project Workspace & Context"
+              >
+                <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {projects.find((p) => p.id === activeChat.projectId)?.name || "No Project"}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -801,13 +875,24 @@ export function App() {
           onToggleAgentic={() =>
             updateChat(activeChat.id, (c) => ({ ...c, agentic: !c.agentic }))
           }
-          persona={activeChat.persona}
-          onTogglePersona={() =>
+          personalityId={resolvePersonalityId(activeChat)}
+          personalities={[...BUILTIN_PERSONALITIES, ...personalities]}
+          onChangePersonality={(pid) =>
             updateChat(activeChat.id, (c) => ({
               ...c,
-              persona: c.persona === "kawaii" ? "off" : "kawaii",
+              personalityId: pid,
+              persona: pid === "kawaii" ? "kawaii" : "off",
             }))
           }
+          hasContextActive={Boolean(
+            activeChat.projectId ||
+              activeChat.chatContext?.trim() ||
+              (globalContext.enabled &&
+                (globalContext.aboutUser.trim() ||
+                  globalContext.responseStyle.trim() ||
+                  globalContext.memoryNotes.trim())),
+          )}
+          onOpenContext={() => setStudioTab("projects")}
           skill={activeChat.skill}
           onChangeSkill={(s) =>
             updateChat(activeChat.id, (c) => ({ ...c, skill: s }))
@@ -849,6 +934,61 @@ export function App() {
         onExtensionsUpdated={() => {
           if (token) fetchSkills(baseUrl, token).then(setSkills);
         }}
+        projects={projects}
+        onSaveProject={(proj) =>
+          setProjects((prev) => {
+            const exists = prev.some((p) => p.id === proj.id);
+            return exists ? prev.map((p) => (p.id === proj.id ? proj : p)) : [proj, ...prev];
+          })
+        }
+        onDeleteProject={(pid) => {
+          setProjects((prev) => prev.filter((p) => p.id !== pid));
+          setChats((prev) =>
+            prev.map((c) => (c.projectId === pid ? { ...c, projectId: null } : c)),
+          );
+          if (selectedProjectFilter === pid) setSelectedProjectFilter(null);
+        }}
+        personalities={personalities}
+        onSavePersonality={(pers) =>
+          setPersonalities((prev) => {
+            const exists = prev.some((p) => p.id === pers.id);
+            return exists ? prev.map((p) => (p.id === pers.id ? pers : p)) : [pers, ...prev];
+          })
+        }
+        onDeletePersonality={(persId) =>
+          setPersonalities((prev) => prev.filter((p) => p.id !== persId))
+        }
+        globalContext={globalContext}
+        onChangeGlobalContext={setGlobalContext}
+        activeChat={activeChat}
+        onAssignProject={(pid) => {
+          const proj = pid ? projects.find((p) => p.id === pid) : null;
+          updateChat(activeChat.id, (c) => ({
+            ...c,
+            projectId: pid,
+            ...(proj?.defaultModel ? { model: proj.defaultModel } : {}),
+            ...(proj?.defaultSkill ? { skill: proj.defaultSkill } : {}),
+            ...(proj?.defaultPersonalityId
+              ? {
+                  personalityId: proj.defaultPersonalityId,
+                  persona: proj.defaultPersonalityId === "kawaii" ? "kawaii" : "off",
+                }
+              : {}),
+          }));
+        }}
+        onSelectPersonality={(pid) =>
+          updateChat(activeChat.id, (c) => ({
+            ...c,
+            personalityId: pid,
+            persona: pid === "kawaii" ? "kawaii" : "off",
+          }))
+        }
+        onChangeChatContext={(text) =>
+          updateChat(activeChat.id, (c) => ({ ...c, chatContext: text }))
+        }
+        models={models}
+        skills={skills}
+        onNotify={notify}
       />
     </div>
   );

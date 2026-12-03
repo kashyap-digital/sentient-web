@@ -44,11 +44,49 @@ export interface ChatSession {
   title: string;
   model: string;
   persona: "kawaii" | "off";
+  personalityId?: string;
+  projectId?: string | null;
+  chatContext?: string;
   skill: string;
   activeMcps?: string[];
   agentic: boolean;
   messages: ChatMessage[];
   updatedAt: number;
+}
+
+export interface ProjectContextDoc {
+  id: string;
+  name: string;
+  content: string;
+  updatedAt: number;
+}
+
+export interface ProjectItem {
+  id: string;
+  name: string;
+  description?: string;
+  instructions: string;
+  contextDocs: ProjectContextDoc[];
+  defaultModel?: string;
+  defaultSkill?: string;
+  defaultPersonalityId?: string;
+  updatedAt: number;
+}
+
+export interface CustomPersonality {
+  id: string;
+  name: string;
+  tone?: string;
+  instructions: string;
+  builtIn?: boolean;
+  updatedAt?: number;
+}
+
+export interface GlobalContextConfig {
+  enabled: boolean;
+  aboutUser: string;
+  responseStyle: string;
+  memoryNotes: string;
 }
 
 export interface SkillInfo {

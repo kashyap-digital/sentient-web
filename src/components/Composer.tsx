@@ -1,6 +1,7 @@
 import React, { useRef, useState } from "react";
 import {
   ArrowUp,
+  Brain,
   FileText,
   Globe,
   Image as ImageIcon,
@@ -8,11 +9,10 @@ import {
   MicOff,
   Paperclip,
   Plug,
-  Sparkles,
   Square,
   X,
 } from "lucide-react";
-import { Attachment, SkillInfo } from "../types";
+import { Attachment, CustomPersonality, SkillInfo } from "../types";
 import { compressImageFile } from "../lib/gateway";
 
 interface ComposerProps {
@@ -23,8 +23,11 @@ interface ComposerProps {
   isStreaming: boolean;
   agentic: boolean;
   onToggleAgentic: () => void;
-  persona: "kawaii" | "off";
-  onTogglePersona: () => void;
+  personalityId: string;
+  personalities: CustomPersonality[];
+  onChangePersonality: (id: string) => void;
+  hasContextActive: boolean;
+  onOpenContext: () => void;
   skill: string;
   onChangeSkill: (s: string) => void;
   skills: SkillInfo[];
@@ -44,8 +47,11 @@ export function Composer({
   isStreaming,
   agentic,
   onToggleAgentic,
-  persona,
-  onTogglePersona,
+  personalityId,
+  personalities,
+  onChangePersonality,
+  hasContextActive,
+  onOpenContext,
   skill,
   onChangeSkill,
   skills,
@@ -296,19 +302,37 @@ export function Composer({
                 <span>Web Agent</span>
               </button>
 
+              <select
+                value={personalityId}
+                onChange={(e) => onChangePersonality(e.target.value)}
+                className="px-2.5 py-1.5 rounded-full border text-xs outline-none shrink-0 max-w-[145px]"
+                style={{
+                  background: personalityId !== "neutral" ? "var(--accent-soft)" : "var(--surface)",
+                  borderColor: personalityId !== "neutral" ? "var(--accent)" : "var(--border)",
+                  color: personalityId !== "neutral" ? "var(--accent)" : "var(--muted)",
+                }}
+                title="AI Personality Preset or Custom Persona"
+              >
+                {personalities.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
               <button
                 type="button"
-                onClick={onTogglePersona}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border text-xs font-medium shrink-0 transition"
+                onClick={onOpenContext}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs shrink-0 transition hover:opacity-90"
                 style={{
-                  background: persona === "kawaii" ? "var(--accent-soft)" : "var(--surface)",
-                  borderColor: persona === "kawaii" ? "var(--accent)" : "var(--border)",
-                  color: persona === "kawaii" ? "var(--accent)" : "var(--muted)",
+                  background: hasContextActive ? "var(--accent-soft)" : "var(--surface)",
+                  borderColor: hasContextActive ? "var(--accent)" : "var(--border)",
+                  color: hasContextActive ? "var(--accent)" : "var(--text-soft)",
                 }}
-                title="Switch Kawaii Jarvis / Neutral Persona"
+                title="Projects, Global Memory & Chat Context"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>{persona === "kawaii" ? "Jarvis ✿" : "Neutral"}</span>
+                <Brain className="w-3.5 h-3.5" />
+                <span>Context</span>
               </button>
 
               {skills.length > 0 && (

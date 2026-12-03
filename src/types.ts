@@ -92,10 +92,22 @@ export interface GlobalContextConfig {
 export interface SkillInfo {
   id: string;
   name: string;
+  version?: string;
+  enabled?: boolean;
+  isCustom?: boolean;
+  trustSource?: string;
   group?: string;
   description?: string;
   triggers?: string;
+  requiredPermissions?: string[];
+  requiredMcps?: string[];
+  requiredTools?: string[];
+  dependencies?: string[];
+  executionProcedure?: string;
+  validationProcedure?: string;
+  securityRestrictions?: string;
   systemPrompt?: string;
+  versions?: Array<{ version: string; savedAt: string }>;
   updatedAt?: string;
 }
 

@@ -48,10 +48,12 @@ import {
   fetchTelemetryReport,
   fetchWatchdogState,
   generatePublishPack,
+  importSkillManifest,
   inspectRemoteMcp,
   refreshRemoteMcpAuth,
   registerTelegramWebhook,
   reviveWatchdogSubsystem,
+  rollbackCustomSkill,
   runRenderProbe,
   runSchedule,
   runWatchdogHeal,
@@ -60,6 +62,7 @@ import {
   saveRenderBridgeConfig,
   saveSchedule,
   toggleRemoteMcpEnabled,
+  toggleSkillEnabled,
   triggerFullStackSync,
 } from "../lib/gateway";
 
@@ -175,13 +178,21 @@ export function StudioModal({
   const [skGroup, setSkGroup] = useState("coding");
   const [skTriggers, setSkTriggers] = useState("");
   const [skPrompt, setSkPrompt] = useState("");
+  const [skVer, setSkVer] = useState("");
+  const [skPermLevel, setSkPermLevel] = useState<"read" | "reversible" | "consequential">("read");
+  const [skReqTools, setSkReqTools] = useState("");
+  const [skProcedure, setSkProcedure] = useState("");
+  const [skRestrictions, setSkRestrictions] = useState("");
+  const [skAdvancedOpen, setSkAdvancedOpen] = useState(false);
+  const [skImportOpen, setSkImportOpen] = useState(false);
+  const [skImportJson, setSkImportJson] = useState("");
   const [extMsg, setExtMsg] = useState("");
   const [extBusy, setExtBusy] = useState(false);
 
   const loadExtensions = useCallback(() => {
     if (!token) return;
     fetchRemoteMcps(baseUrl, token).then(setMcpsList).catch(() => {});
-    fetchSkills(baseUrl, token).then(setSkillsList).catch(() => {});
+    fetchSkills(baseUrl, token, true).then(setSkillsList).catch(() => {});
   }, [baseUrl, token]);
 
   const loadTelemetry = useCallback(() => {
@@ -1154,10 +1165,59 @@ export function StudioModal({
                 className="p-3.5 rounded-xl border space-y-3"
                 style={{ background: "var(--surface)", borderColor: "var(--border)" }}
               >
-                <div className="flex items-center gap-1.5">
-                  <Blocks className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
-                  <div className="text-xs font-semibold">Custom Cloud Skills (skills:v1)</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Blocks className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                    <div className="text-xs font-semibold">Versioned Skills Registry ({skillsList.length})</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSkImportOpen((v) => !v)}
+                    className="text-[11px] hover:underline"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {skImportOpen ? "Hide JSON Import" : "+ Import Skill JSON"}
+                  </button>
                 </div>
+
+                {skImportOpen && (
+                  <div
+                    className="p-2.5 rounded-lg border space-y-2"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    <textarea
+                      rows={3}
+                      value={skImportJson}
+                      onChange={(e) => setSkImportJson(e.target.value)}
+                      placeholder='Paste JSON skill manifest: {"id":"audit-lite","name":"Audit Lite","systemPrompt":"..."}'
+                      className="w-full px-2.5 py-1.5 rounded-lg border text-[11px] font-mono outline-none"
+                      style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                    />
+                    <button
+                      type="button"
+                      disabled={extBusy || !skImportJson.trim()}
+                      onClick={async () => {
+                        setExtBusy(true);
+                        try {
+                          const list = await importSkillManifest(baseUrl, token, skImportJson);
+                          setSkImportJson("");
+                          setSkImportOpen(false);
+                          setExtMsg(`✓ Imported ${list.length} skill(s) cleanly with capped permissions`);
+                          loadExtensions();
+                          onExtensionsUpdated?.();
+                        } catch (e) {
+                          setExtMsg(`✗ ${(e as Error).message}`);
+                        } finally {
+                          setExtBusy(false);
+                        }
+                      }}
+                      className="px-3 py-1 rounded-lg text-[11px] font-medium disabled:opacity-50"
+                      style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                    >
+                      Validate &amp; Import
+                    </button>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
@@ -1194,6 +1254,59 @@ export function StudioModal({
                   />
                 </div>
 
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setSkAdvancedOpen((v) => !v)}
+                    className="text-[11px] hover:underline"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {skAdvancedOpen ? "▾ Hide Version, Permissions & Procedure" : "▸ Version, Permissions, Tools & Procedure"}
+                  </button>
+                  {skAdvancedOpen && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
+                      <input
+                        value={skVer}
+                        onChange={(e) => setSkVer(e.target.value)}
+                        placeholder="Semver (auto patch bump if blank)"
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                      <select
+                        value={skPermLevel}
+                        onChange={(e) => setSkPermLevel(e.target.value as "read" | "reversible" | "consequential")}
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      >
+                        <option value="read">Max Permission: Level 1 (Read-Only)</option>
+                        <option value="reversible">Max Permission: Level 2 (Reversible)</option>
+                        <option value="consequential">Max Permission: Level 3 (Consequential)</option>
+                      </select>
+                      <input
+                        value={skReqTools}
+                        onChange={(e) => setSkReqTools(e.target.value)}
+                        placeholder="Required tools comma list (optional)"
+                        className="sm:col-span-2 px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                      <input
+                        value={skProcedure}
+                        onChange={(e) => setSkProcedure(e.target.value)}
+                        placeholder="Execution procedure steps (optional)"
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                      <input
+                        value={skRestrictions}
+                        onChange={(e) => setSkRestrictions(e.target.value)}
+                        placeholder="Security restrictions (optional)"
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <textarea
                   rows={3}
                   value={skPrompt}
@@ -1209,18 +1322,37 @@ export function StudioModal({
                   onClick={async () => {
                     setExtBusy(true);
                     try {
-                      await saveCustomSkill(baseUrl, token, {
+                      const perms =
+                        skPermLevel === "consequential"
+                          ? ["read", "reversible", "consequential"]
+                          : skPermLevel === "reversible"
+                            ? ["read", "reversible"]
+                            : ["read"];
+                      const reqTools = skReqTools
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
+                      const saved = await saveCustomSkill(baseUrl, token, {
                         id: skId.trim(),
                         name: skName.trim() || skId.trim(),
                         group: skGroup,
+                        ...(skVer.trim() ? { version: skVer.trim() } : {}),
+                        requiredPermissions: perms,
+                        ...(reqTools.length ? { requiredTools: reqTools } : {}),
+                        ...(skProcedure.trim() ? { executionProcedure: skProcedure.trim() } : {}),
+                        ...(skRestrictions.trim() ? { securityRestrictions: skRestrictions.trim() } : {}),
                         ...(skTriggers.trim() ? { triggers: skTriggers.trim() } : {}),
                         systemPrompt: skPrompt.trim(),
                       });
                       setSkId("");
                       setSkName("");
+                      setSkVer("");
                       setSkTriggers("");
+                      setSkReqTools("");
+                      setSkProcedure("");
+                      setSkRestrictions("");
                       setSkPrompt("");
-                      setExtMsg("✓ Custom skill saved to KV");
+                      setExtMsg(`✓ Saved ${saved.id} v${saved.version || "1.0.0"}`);
                       loadExtensions();
                       onExtensionsUpdated?.();
                     } catch (e) {
@@ -1232,22 +1364,32 @@ export function StudioModal({
                   className="px-3.5 py-1.5 rounded-xl font-medium text-xs disabled:opacity-50"
                   style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
                 >
-                  Save Custom Skill
+                  Save Skill Manifest
                 </button>
 
-                <div className="space-y-1.5 max-h-60 overflow-y-auto pt-1">
+                <div className="space-y-1.5 max-h-64 overflow-y-auto pt-1">
                   {skillsList.map((sk) => {
-                    const isCustom = Boolean(sk.updatedAt);
+                    const isCustom = Boolean(sk.isCustom || sk.updatedAt);
+                    const hasHistory = Boolean(sk.versions && sk.versions.length > 0);
+                    const maxPerm = sk.requiredPermissions?.includes("consequential")
+                      ? "consequential"
+                      : sk.requiredPermissions?.includes("reversible")
+                        ? "reversible"
+                        : "read";
                     return (
                       <div
                         key={sk.id}
-                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs"
-                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs"
+                        style={{
+                          background: "var(--bg)",
+                          borderColor: "var(--border)",
+                          opacity: sk.enabled === false ? 0.55 : 1,
+                        }}
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5 font-medium truncate">
-                            <span>{sk.name || sk.id}</span>
-                            <span className="font-mono text-[10px] opacity-65">({sk.id})</span>
+                          <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                            <span className="truncate">{sk.name || sk.id}</span>
+                            <span className="font-mono text-[10px] opacity-65">v{sk.version || "1.0.0"}</span>
                             <span
                               className="px-1.5 py-0.5 rounded text-[10px]"
                               style={{
@@ -1255,8 +1397,19 @@ export function StudioModal({
                                 color: isCustom ? "var(--accent)" : "var(--muted)",
                               }}
                             >
-                              {isCustom ? "custom" : sk.group || "built-in"}
+                              {isCustom ? (sk.trustSource === "imported" ? "imported" : "custom") : sk.group || "built-in"}
                             </span>
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[10px]"
+                              style={{ background: "var(--surface)", color: "var(--muted)" }}
+                            >
+                              {maxPerm}
+                            </span>
+                            {sk.enabled === false && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-red-500/15 text-red-400">
+                                disabled
+                              </span>
+                            )}
                           </div>
                           {sk.description && (
                             <div className="text-[11px] truncate" style={{ color: "var(--muted)" }}>
@@ -1264,15 +1417,56 @@ export function StudioModal({
                             </div>
                           )}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex flex-wrap items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await toggleSkillEnabled(baseUrl, token, sk.id, sk.enabled === false);
+                              setExtMsg(`Skill ${sk.id} ${sk.enabled === false ? "enabled" : "disabled"}`);
+                              loadExtensions();
+                              onExtensionsUpdated?.();
+                            }}
+                            className="px-2 py-1 rounded-lg border text-[11px]"
+                            style={{ borderColor: "var(--border)" }}
+                          >
+                            {sk.enabled === false ? "Enable" : "Disable"}
+                          </button>
+                          {hasHistory && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const rb = await rollbackCustomSkill(baseUrl, token, sk.id);
+                                setExtMsg(`↩ Rolled back ${sk.id} to v${rb.version || "1.0.0"}`);
+                                loadExtensions();
+                                onExtensionsUpdated?.();
+                              }}
+                              className="px-2 py-1 rounded-lg border text-[11px]"
+                              style={{ borderColor: "var(--border)" }}
+                              title="Roll back to prior version snapshot"
+                            >
+                              Rollback
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
                               setSkId(sk.id);
                               setSkName(sk.name || sk.id);
+                              setSkVer(sk.version || "");
                               setSkGroup(sk.group || "coding");
                               setSkTriggers(typeof sk.triggers === "string" ? sk.triggers : "");
+                              setSkPermLevel(
+                                sk.requiredPermissions?.includes("consequential")
+                                  ? "consequential"
+                                  : sk.requiredPermissions?.includes("reversible")
+                                    ? "reversible"
+                                    : "read",
+                              );
+                              setSkReqTools((sk.requiredTools || []).join(", "));
+                              setSkProcedure(sk.executionProcedure || "");
+                              setSkRestrictions(sk.securityRestrictions || "");
                               setSkPrompt(sk.systemPrompt || "");
+                              setSkAdvancedOpen(true);
                             }}
                             className="px-2 py-1 rounded-lg border text-[11px]"
                             style={{ borderColor: "var(--border)" }}

@@ -80,10 +80,11 @@ export async function fetchModels(baseUrl: string, token: string): Promise<strin
   }
 }
 
-export async function fetchSkills(baseUrl: string, token: string): Promise<SkillInfo[]> {
+export async function fetchSkills(baseUrl: string, token: string, includeDisabled = false): Promise<SkillInfo[]> {
   if (!token) return [];
   try {
-    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills`, {
+    const q = includeDisabled ? "?all=true" : "";
+    const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills${q}`, {
       headers: authHeaders(token),
     });
     if (!res.ok) return [];
@@ -516,9 +517,16 @@ export async function saveCustomSkill(
   input: {
     id: string;
     name?: string;
+    version?: string;
     group?: string;
     description?: string;
     triggers?: string;
+    requiredPermissions?: string[];
+    requiredTools?: string[];
+    requiredMcps?: string[];
+    executionProcedure?: string;
+    validationProcedure?: string;
+    securityRestrictions?: string;
     systemPrompt: string;
   },
 ): Promise<SkillInfo> {
@@ -530,6 +538,45 @@ export async function saveCustomSkill(
   const j = await res.json();
   if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
   return j.skill;
+}
+
+export async function toggleSkillEnabled(baseUrl: string, token: string, id: string, enabled: boolean) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills/${encodeURIComponent(id)}/toggle`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ enabled }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.skill as SkillInfo;
+}
+
+export async function rollbackCustomSkill(baseUrl: string, token: string, id: string, version?: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills/${encodeURIComponent(id)}/rollback`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(version ? { version } : {}),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.skill as SkillInfo;
+}
+
+export async function importSkillManifest(baseUrl: string, token: string, rawJson: string) {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawJson);
+  } catch {
+    throw new Error("Invalid JSON skill manifest");
+  }
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills/import`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(payload),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.imported as SkillInfo[];
 }
 
 export async function deleteCustomSkill(baseUrl: string, token: string, id: string) {

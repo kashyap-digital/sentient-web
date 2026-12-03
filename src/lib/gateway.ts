@@ -443,6 +443,71 @@ export async function clearServerLogs(baseUrl: string, token: string) {
   return res.json();
 }
 
+export interface SubsystemHeartbeat {
+  status: "healthy" | "degraded" | "isolated";
+  lastBeatAt: string | null;
+  lastLatencyMs: number | null;
+  consecutiveErrors: number;
+  totalErrors: number;
+  isolatedReason: string | null;
+}
+
+export interface WatchdogState {
+  autopilot: boolean;
+  lastHealAt: string | null;
+  lastDiagnosis: string | null;
+  autoRollbackCount: number;
+  healHistory: Array<{
+    at: string;
+    diagnosis: string | null;
+    actions: string[];
+    activatedUpgrade?: { kind: string; id: string; name: string } | null;
+  }>;
+  latestResearch?: {
+    fetchedAt?: string;
+    arxivPapers?: Array<{ id?: string; title: string; url?: string }>;
+    githubUpdates?: Array<{ repo: string; sha?: string; message: string; url?: string }>;
+  } | null;
+  subsystems: Record<string, SubsystemHeartbeat>;
+}
+
+export async function fetchWatchdogState(baseUrl: string, token: string): Promise<WatchdogState> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.watchdog;
+}
+
+export async function runWatchdogHeal(
+  baseUrl: string,
+  token: string,
+  opts?: { trigger?: string; withAi?: boolean; withResearch?: boolean },
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog/run`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ trigger: opts?.trigger || "web_ui", withAi: opts?.withAi !== false, withResearch: opts?.withResearch !== false }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j;
+}
+
+export async function reviveWatchdogSubsystem(
+  baseUrl: string,
+  token: string,
+  opts: { subsystem?: string; rollback?: boolean },
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/watchdog/revive`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(opts),
+  });
+  return res.json();
+}
+
 export async function compressImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

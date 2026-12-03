@@ -8,7 +8,9 @@ import {
   KeyRound,
   Play,
   RefreshCw,
+  RotateCcw,
   Send,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -17,6 +19,7 @@ import {
   RenderBridgeInfo,
   THEMES,
   TelemetryReport,
+  WatchdogState,
   checkTelegramWebhook,
   clearServerLogs,
   deleteSchedule,
@@ -24,10 +27,13 @@ import {
   fetchSchedules,
   fetchStatus,
   fetchTelemetryReport,
+  fetchWatchdogState,
   generatePublishPack,
   registerTelegramWebhook,
+  reviveWatchdogSubsystem,
   runRenderProbe,
   runSchedule,
+  runWatchdogHeal,
   saveRenderBridgeConfig,
   saveSchedule,
   triggerFullStackSync,
@@ -82,6 +88,8 @@ export function StudioModal({
   // Telegram & Telemetry state
   const [tgInfo, setTgInfo] = useState<string>("");
   const [telReport, setTelReport] = useState<TelemetryReport | null>(null);
+  const [watchdog, setWatchdog] = useState<WatchdogState | null>(null);
+  const [wdBusy, setWdBusy] = useState(false);
   const [logLevel, setLogLevel] = useState("all");
   const [logSource, setLogSource] = useState("all");
   const [logQuery, setLogQuery] = useState("");
@@ -93,6 +101,9 @@ export function StudioModal({
     fetchTelemetryReport(baseUrl, token, { level: logLevel, source: logSource, q: logQuery })
       .then(setTelReport)
       .catch((e) => setSyncMsg(`✗ ${(e as Error).message}`));
+    fetchWatchdogState(baseUrl, token)
+      .then(setWatchdog)
+      .catch(() => {});
   }, [baseUrl, token, logLevel, logSource, logQuery]);
 
   useEffect(() => {
@@ -732,6 +743,165 @@ export function StudioModal({
                 </button>
               </div>
 
+              {/* Isolated Subsystems Heartbeat + Watcher AI Self-Heal + arXiv/GitHub Auto-Evolve */}
+              <div
+                className="p-3 rounded-xl border space-y-2.5"
+                style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <ShieldCheck className="w-4 h-4" style={{ color: "var(--accent)" }} />
+                    <span>Watcher AI &amp; Subsystem Heartbeats</span>
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[10px] font-medium"
+                      style={{ background: "var(--accent-soft)", color: "var(--accent)" }}
+                    >
+                      {watchdog?.autopilot ? "Full Autopilot" : "Manual"} · Rollbacks: {watchdog?.autoRollbackCount ?? 0}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={wdBusy}
+                      onClick={async () => {
+                        setWdBusy(true);
+                        setSyncMsg("Running Watcher AI diagnosis & arXiv/GitHub scan...");
+                        try {
+                          const r = await runWatchdogHeal(baseUrl, token, { trigger: "web_ui", withAi: true, withResearch: true });
+                          const acts = Array.isArray(r.actions) && r.actions.length ? r.actions.join(", ") : "steady";
+                          setSyncMsg(`🛡 Watchdog (${r.durationMs ?? 0}ms): ${acts}`);
+                          loadTelemetry();
+                        } catch (e) {
+                          setSyncMsg(`✗ ${(e as Error).message}`);
+                        } finally {
+                          setWdBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium disabled:opacity-60"
+                      style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                    >
+                      <ShieldCheck className="w-3 h-3" /> {wdBusy ? "Healing..." : "Heal + Evolve"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={wdBusy}
+                      onClick={async () => {
+                        setWdBusy(true);
+                        try {
+                          await reviveWatchdogSubsystem(baseUrl, token, { subsystem: "all" });
+                          setSyncMsg("♻ All isolated subsystems revived.");
+                          loadTelemetry();
+                        } finally {
+                          setWdBusy(false);
+                        }
+                      }}
+                      className="px-2 py-1 rounded-lg border text-[11px]"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      Revive All
+                    </button>
+                    <button
+                      type="button"
+                      disabled={wdBusy}
+                      onClick={async () => {
+                        setWdBusy(true);
+                        try {
+                          const r = await reviveWatchdogSubsystem(baseUrl, token, { rollback: true });
+                          setSyncMsg(r.rolledBack ? "↩ Rolled back to pre-heal checkpoint." : "No rollback checkpoint active.");
+                          loadTelemetry();
+                        } finally {
+                          setWdBusy(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px]"
+                      style={{ borderColor: "var(--border)" }}
+                    >
+                      <RotateCcw className="w-3 h-3" /> Rollback
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  {Object.entries(watchdog?.subsystems || {}).map(([name, hb]) => (
+                    <div
+                      key={name}
+                      className="px-2 py-1.5 rounded-lg border flex items-center justify-between gap-2 text-[11px]"
+                      style={{ borderColor: "var(--border)", background: "var(--bg)" }}
+                      title={hb.isolatedReason || hb.lastBeatAt || "idle"}
+                    >
+                      <span className="truncate font-mono">{name}</span>
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] uppercase font-bold shrink-0"
+                        style={{
+                          background:
+                            hb.status === "isolated"
+                              ? "rgba(239,68,68,.18)"
+                              : hb.status === "degraded"
+                                ? "rgba(245,158,11,.18)"
+                                : "rgba(34,197,94,.16)",
+                          color:
+                            hb.status === "isolated"
+                              ? "#f87171"
+                              : hb.status === "degraded"
+                                ? "#fbbf24"
+                                : "#4ade80",
+                        }}
+                      >
+                        {hb.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                {watchdog?.lastDiagnosis && (
+                  <div className="text-[11px]" style={{ color: "var(--text-soft)" }}>
+                    <span className="font-semibold">Latest Diagnosis:</span> {watchdog.lastDiagnosis}
+                  </div>
+                )}
+
+                {((watchdog?.latestResearch?.arxivPapers?.length || 0) > 0 ||
+                  (watchdog?.latestResearch?.githubUpdates?.length || 0) > 0) && (
+                  <div className="grid sm:grid-cols-2 gap-2 pt-1 border-t" style={{ borderColor: "var(--border)" }}>
+                    <div className="space-y-1">
+                      <div className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: "var(--muted)" }}>
+                        arXiv AI Channel
+                      </div>
+                      {(watchdog?.latestResearch?.arxivPapers || []).slice(0, 3).map((p, i) => (
+                        <a
+                          key={i}
+                          href={p.url || "#"}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block text-[11px] truncate hover:underline"
+                          style={{ color: "var(--text-soft)" }}
+                          title={p.title}
+                        >
+                          • {p.title}
+                        </a>
+                      ))}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: "var(--muted)" }}>
+                        GitHub MCP &amp; Model Feeds
+                      </div>
+                      {(watchdog?.latestResearch?.githubUpdates || []).slice(0, 3).map((g, i) => (
+                        <a
+                          key={i}
+                          href={g.url || "#"}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block text-[11px] truncate hover:underline"
+                          style={{ color: "var(--text-soft)" }}
+                          title={`${g.repo}: ${g.message}`}
+                        >
+                          • [{g.repo.split("/")[1] || g.repo}] {g.message}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {syncMsg && (
                 <div className="text-xs px-2.5 py-1.5 rounded-lg border" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
                   {syncMsg}
@@ -763,6 +933,7 @@ export function StudioModal({
                   <option value="cron">Cron</option>
                   <option value="telegram">Telegram</option>
                   <option value="sync">Sync</option>
+                  <option value="watchdog">Watchdog</option>
                 </select>
                 <input
                   value={logQuery}

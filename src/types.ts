@@ -45,6 +45,7 @@ export interface ChatSession {
   model: string;
   persona: "kawaii" | "off";
   skill: string;
+  activeMcps?: string[];
   agentic: boolean;
   messages: ChatMessage[];
   updatedAt: number;
@@ -55,6 +56,18 @@ export interface SkillInfo {
   name: string;
   group?: string;
   description?: string;
+  triggers?: string;
+  systemPrompt?: string;
+  updatedAt?: string;
+}
+
+export interface RemoteMcpInfo {
+  id: string;
+  name: string;
+  url: string;
+  enabled: boolean;
+  hasAuthHeader?: boolean;
+  updatedAt?: string;
 }
 
 export interface ScheduleItem {

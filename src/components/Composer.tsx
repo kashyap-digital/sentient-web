@@ -7,6 +7,7 @@ import {
   Mic,
   MicOff,
   Paperclip,
+  Plug,
   Sparkles,
   Square,
   X,
@@ -27,6 +28,8 @@ interface ComposerProps {
   skill: string;
   onChangeSkill: (s: string) => void;
   skills: SkillInfo[];
+  pinnedMcpCount?: number;
+  onOpenExtensions?: () => void;
   onSend: () => void;
   onStop: () => void;
   onGenerateImage: () => void;
@@ -46,6 +49,8 @@ export function Composer({
   skill,
   onChangeSkill,
   skills,
+  pinnedMcpCount = 0,
+  onOpenExtensions,
   onSend,
   onStop,
   onGenerateImage,
@@ -325,6 +330,23 @@ export function Composer({
                     </option>
                   ))}
                 </select>
+              )}
+
+              {onOpenExtensions && (
+                <button
+                  type="button"
+                  onClick={onOpenExtensions}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs shrink-0 transition hover:opacity-90"
+                  style={{
+                    background: pinnedMcpCount > 0 ? "var(--accent-soft)" : "var(--surface)",
+                    borderColor: pinnedMcpCount > 0 ? "var(--accent)" : "var(--border)",
+                    color: pinnedMcpCount > 0 ? "var(--accent)" : "var(--text-soft)",
+                  }}
+                  title="Manage Custom MCP Connectors & Cloud Skills"
+                >
+                  <Plug className="w-3.5 h-3.5" />
+                  <span>{pinnedMcpCount > 0 ? `MCP (${pinnedMcpCount})` : "MCP & Skills"}</span>
+                </button>
               )}
 
               <button

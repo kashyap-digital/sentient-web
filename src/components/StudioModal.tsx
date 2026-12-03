@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  Blocks,
   BookOpen,
   CalendarClock,
   Check,
+  Copy,
   ExternalLink,
   KeyRound,
   Play,
+  Plug,
   RefreshCw,
   RotateCcw,
   Send,
@@ -14,7 +17,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { PublishPack, ScheduleItem, ThemeId } from "../types";
+import { PublishPack, RemoteMcpInfo, ScheduleItem, SkillInfo, ThemeId } from "../types";
 import {
   RenderBridgeInfo,
   THEMES,
@@ -22,9 +25,13 @@ import {
   WatchdogState,
   checkTelegramWebhook,
   clearServerLogs,
+  deleteCustomSkill,
+  deleteRemoteMcp,
   deleteSchedule,
+  fetchRemoteMcps,
   fetchRenderStatus,
   fetchSchedules,
+  fetchSkills,
   fetchStatus,
   fetchTelemetryReport,
   fetchWatchdogState,
@@ -34,12 +41,14 @@ import {
   runRenderProbe,
   runSchedule,
   runWatchdogHeal,
+  saveCustomSkill,
+  saveRemoteMcp,
   saveRenderBridgeConfig,
   saveSchedule,
   triggerFullStackSync,
 } from "../lib/gateway";
 
-export type StudioTabId = "connect" | "publish" | "cron" | "telemetry" | "telegram";
+export type StudioTabId = "connect" | "extensions" | "telemetry" | "publish" | "cron" | "telegram";
 
 interface StudioModalProps {
   openTab: StudioTabId | null;
@@ -49,6 +58,9 @@ interface StudioModalProps {
   onSaveConnection: (url: string, token: string) => void;
   theme: ThemeId;
   onSelectTheme: (t: ThemeId) => void;
+  activeMcps?: string[];
+  onToggleChatMcp?: (id: string) => void;
+  onExtensionsUpdated?: () => void;
 }
 
 export function StudioModal({
@@ -59,6 +71,9 @@ export function StudioModal({
   onSaveConnection,
   theme,
   onSelectTheme,
+  activeMcps = [],
+  onToggleChatMcp,
+  onExtensionsUpdated,
 }: StudioModalProps) {
   const [tab, setTab] = useState<StudioTabId>(openTab || "connect");
   const [draftUrl, setDraftUrl] = useState(baseUrl);
@@ -96,6 +111,27 @@ export function StudioModal({
   const [autoPoll, setAutoPoll] = useState(false);
   const [syncMsg, setSyncMsg] = useState("");
 
+  // Custom MCP Connectors & Cloud Skills state
+  const [mcpsList, setMcpsList] = useState<RemoteMcpInfo[]>([]);
+  const [mcpId, setMcpId] = useState("");
+  const [mcpName, setMcpName] = useState("");
+  const [mcpUrl, setMcpUrl] = useState("");
+  const [mcpBearer, setMcpBearer] = useState("");
+  const [skillsList, setSkillsList] = useState<SkillInfo[]>([]);
+  const [skId, setSkId] = useState("");
+  const [skName, setSkName] = useState("");
+  const [skGroup, setSkGroup] = useState("coding");
+  const [skTriggers, setSkTriggers] = useState("");
+  const [skPrompt, setSkPrompt] = useState("");
+  const [extMsg, setExtMsg] = useState("");
+  const [extBusy, setExtBusy] = useState(false);
+
+  const loadExtensions = useCallback(() => {
+    if (!token) return;
+    fetchRemoteMcps(baseUrl, token).then(setMcpsList).catch(() => {});
+    fetchSkills(baseUrl, token).then(setSkillsList).catch(() => {});
+  }, [baseUrl, token]);
+
   const loadTelemetry = useCallback(() => {
     if (!token) return;
     fetchTelemetryReport(baseUrl, token, { level: logLevel, source: logSource, q: logQuery })
@@ -130,12 +166,15 @@ export function StudioModal({
     if (tab === "telemetry") {
       loadTelemetry();
     }
+    if (tab === "extensions") {
+      loadExtensions();
+    }
     if (tab === "telegram") {
       checkTelegramWebhook(baseUrl, token)
         .then((j) => setTgInfo(JSON.stringify(j, null, 2)))
         .catch(() => {});
     }
-  }, [openTab, tab, baseUrl, token, loadTelemetry]);
+  }, [openTab, tab, baseUrl, token, loadTelemetry, loadExtensions]);
 
   useEffect(() => {
     if (!openTab || tab !== "telemetry" || !autoPoll || !token) return;
@@ -189,6 +228,7 @@ export function StudioModal({
         >
           {[
             { id: "connect", label: "Connect & Themes", icon: KeyRound },
+            { id: "extensions", label: "MCP & Skills", icon: Plug },
             { id: "telemetry", label: "Telemetry & Logs", icon: Activity },
             { id: "publish", label: "Novel Publish", icon: BookOpen },
             { id: "cron", label: "Cron & Render", icon: CalendarClock },
@@ -638,6 +678,347 @@ export function StudioModal({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "extensions" && (
+            <div className="space-y-5">
+              {/* Gateway's Own Remote MCP Server Endpoint */}
+              <div
+                className="p-3 rounded-xl border space-y-2"
+                style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold">
+                    <Plug className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                    <span>Gateway Built-in MCP Server Endpoint</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const snippet = JSON.stringify(
+                        {
+                          mcpServers: {
+                            "sentient-gateway": {
+                              url: `${baseUrl.replace(/\/+$/, "")}/mcp`,
+                              headers: { Authorization: `Bearer ${token || "<GATEWAY_TOKEN>"}` },
+                            },
+                          },
+                        },
+                        null,
+                        2,
+                      );
+                      navigator.clipboard?.writeText(snippet);
+                      setExtMsg("✓ Copied MCP server JSON snippet to clipboard");
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px]"
+                    style={{ borderColor: "var(--border)" }}
+                  >
+                    <Copy className="w-3 h-3" /> Copy MCP JSON
+                  </button>
+                </div>
+                <div className="text-[11px] font-mono break-all" style={{ color: "var(--muted)" }}>
+                  {`${baseUrl.replace(/\/+$/, "")}/mcp`}
+                </div>
+              </div>
+
+              {extMsg && (
+                <div
+                  className="text-xs px-3 py-1.5 rounded-lg border"
+                  style={{ borderColor: "var(--border)", color: "var(--text-soft)", background: "var(--surface)" }}
+                >
+                  {extMsg}
+                </div>
+              )}
+
+              {/* Custom Remote MCP Connectors */}
+              <div
+                className="p-3.5 rounded-xl border space-y-3"
+                style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold">Custom MCP Connectors (mcps:v1)</div>
+                    <div className="text-[11px]" style={{ color: "var(--muted)" }}>
+                      Attach public <code>https://</code> MCP servers for autonomous execution when Web Agent is on.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={mcpId}
+                    onChange={(e) => setMcpId(e.target.value)}
+                    placeholder="Connector ID (e.g. docs-mcp)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                  <input
+                    value={mcpName}
+                    onChange={(e) => setMcpName(e.target.value)}
+                    placeholder="Display Name (optional)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                  <input
+                    value={mcpUrl}
+                    onChange={(e) => setMcpUrl(e.target.value)}
+                    placeholder="Remote URL (https://example.com/mcp)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                  <input
+                    type="password"
+                    value={mcpBearer}
+                    onChange={(e) => setMcpBearer(e.target.value)}
+                    placeholder="Bearer Token (optional)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={extBusy || !mcpId.trim() || !mcpUrl.trim()}
+                  onClick={async () => {
+                    setExtBusy(true);
+                    try {
+                      await saveRemoteMcp(baseUrl, token, {
+                        id: mcpId.trim(),
+                        name: mcpName.trim() || mcpId.trim(),
+                        url: mcpUrl.trim(),
+                        ...(mcpBearer.trim() ? { bearerToken: mcpBearer.trim() } : {}),
+                      });
+                      setMcpId("");
+                      setMcpName("");
+                      setMcpUrl("");
+                      setMcpBearer("");
+                      setExtMsg("✓ Custom MCP connector saved");
+                      loadExtensions();
+                      onExtensionsUpdated?.();
+                    } catch (e) {
+                      setExtMsg(`✗ ${(e as Error).message}`);
+                    } finally {
+                      setExtBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl font-medium text-xs disabled:opacity-50"
+                  style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                >
+                  Save MCP Connector
+                </button>
+
+                <div className="space-y-1.5 pt-1">
+                  {mcpsList.length === 0 && (
+                    <div className="text-[11px]" style={{ color: "var(--muted)" }}>
+                      No external MCP connectors registered yet.
+                    </div>
+                  )}
+                  {mcpsList.map((m) => {
+                    const selected = activeMcps.includes(m.id);
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium truncate">
+                            {m.name} <span className="font-mono text-[11px] opacity-65">({m.id})</span>
+                          </div>
+                          <div className="text-[11px] font-mono truncate" style={{ color: "var(--muted)" }}>
+                            {m.url} {m.hasAuthHeader ? "· 🔒 Bearer" : ""}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {onToggleChatMcp && (
+                            <button
+                              type="button"
+                              onClick={() => onToggleChatMcp(m.id)}
+                              className="px-2 py-1 rounded-lg border text-[11px]"
+                              style={{
+                                background: selected ? "var(--accent-soft)" : "var(--surface)",
+                                borderColor: selected ? "var(--accent)" : "var(--border)",
+                                color: selected ? "var(--accent)" : "var(--muted)",
+                              }}
+                              title="Pin this connector to the active chat's Web Agent loop"
+                            >
+                              {selected ? "Pinned to Chat ✓" : "Pin to Chat"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await deleteRemoteMcp(baseUrl, token, m.id);
+                              setExtMsg(`Deleted MCP connector: ${m.id}`);
+                              loadExtensions();
+                              onExtensionsUpdated?.();
+                            }}
+                            className="p-1.5 rounded-lg border hover:bg-red-500/15"
+                            style={{ borderColor: "var(--border)" }}
+                            title="Delete MCP Connector"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Cloud Skills */}
+              <div
+                className="p-3.5 rounded-xl border space-y-3"
+                style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center gap-1.5">
+                  <Blocks className="w-3.5 h-3.5" style={{ color: "var(--accent)" }} />
+                  <div className="text-xs font-semibold">Custom Cloud Skills (skills:v1)</div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    value={skId}
+                    onChange={(e) => setSkId(e.target.value)}
+                    placeholder="Skill ID (e.g. novel-critic)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                  <input
+                    value={skName}
+                    onChange={(e) => setSkName(e.target.value)}
+                    placeholder="Display Name (optional)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                  <select
+                    value={skGroup}
+                    onChange={(e) => setSkGroup(e.target.value)}
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    <option value="coding">Preferred Group: coding</option>
+                    <option value="agent">Preferred Group: agent</option>
+                    <option value="assistant">Preferred Group: assistant</option>
+                    <option value="text">Preferred Group: text</option>
+                  </select>
+                  <input
+                    value={skTriggers}
+                    onChange={(e) => setSkTriggers(e.target.value)}
+                    placeholder="Auto-Trigger Regex (optional)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={skPrompt}
+                  onChange={(e) => setSkPrompt(e.target.value)}
+                  placeholder="System instructions for this skill (up to 8,000 chars)..."
+                  className="w-full px-3 py-2 rounded-lg border text-xs outline-none"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                />
+
+                <button
+                  type="button"
+                  disabled={extBusy || !skId.trim() || !skPrompt.trim()}
+                  onClick={async () => {
+                    setExtBusy(true);
+                    try {
+                      await saveCustomSkill(baseUrl, token, {
+                        id: skId.trim(),
+                        name: skName.trim() || skId.trim(),
+                        group: skGroup,
+                        ...(skTriggers.trim() ? { triggers: skTriggers.trim() } : {}),
+                        systemPrompt: skPrompt.trim(),
+                      });
+                      setSkId("");
+                      setSkName("");
+                      setSkTriggers("");
+                      setSkPrompt("");
+                      setExtMsg("✓ Custom skill saved to KV");
+                      loadExtensions();
+                      onExtensionsUpdated?.();
+                    } catch (e) {
+                      setExtMsg(`✗ ${(e as Error).message}`);
+                    } finally {
+                      setExtBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-1.5 rounded-xl font-medium text-xs disabled:opacity-50"
+                  style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                >
+                  Save Custom Skill
+                </button>
+
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pt-1">
+                  {skillsList.map((sk) => {
+                    const isCustom = Boolean(sk.updatedAt);
+                    return (
+                      <div
+                        key={sk.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-medium truncate">
+                            <span>{sk.name || sk.id}</span>
+                            <span className="font-mono text-[10px] opacity-65">({sk.id})</span>
+                            <span
+                              className="px-1.5 py-0.5 rounded text-[10px]"
+                              style={{
+                                background: isCustom ? "var(--accent-soft)" : "var(--surface)",
+                                color: isCustom ? "var(--accent)" : "var(--muted)",
+                              }}
+                            >
+                              {isCustom ? "custom" : sk.group || "built-in"}
+                            </span>
+                          </div>
+                          {sk.description && (
+                            <div className="text-[11px] truncate" style={{ color: "var(--muted)" }}>
+                              {sk.description}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSkId(sk.id);
+                              setSkName(sk.name || sk.id);
+                              setSkGroup(sk.group || "coding");
+                              setSkTriggers(typeof sk.triggers === "string" ? sk.triggers : "");
+                              setSkPrompt(sk.systemPrompt || "");
+                            }}
+                            className="px-2 py-1 rounded-lg border text-[11px]"
+                            style={{ borderColor: "var(--border)" }}
+                          >
+                            Edit
+                          </button>
+                          {isCustom && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteCustomSkill(baseUrl, token, sk.id);
+                                setExtMsg(`Deleted custom skill: ${sk.id}`);
+                                loadExtensions();
+                                onExtensionsUpdated?.();
+                              }}
+                              className="p-1.5 rounded-lg border hover:bg-red-500/15"
+                              style={{ borderColor: "var(--border)" }}
+                              title="Delete custom skill"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

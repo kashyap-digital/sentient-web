@@ -6,6 +6,7 @@ import {
   MessageSquare,
   Palette,
   PanelLeftClose,
+  Plug,
   Plus,
   Search,
   Settings,
@@ -242,22 +243,40 @@ export function Sidebar({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            onOpenStudio("telemetry");
-            onCloseMobile();
-          }}
-          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
-          style={{
-            background: "var(--surface)",
-            borderColor: "var(--border)",
-            color: "var(--text-soft)",
-          }}
-        >
-          <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
-          <span className="truncate">Telemetry, Logs &amp; Sync</span>
-        </button>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onOpenStudio("extensions");
+              onCloseMobile();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-soft)",
+            }}
+          >
+            <Plug className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="truncate">MCP &amp; Skills</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onOpenStudio("telemetry");
+              onCloseMobile();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
+            style={{
+              background: "var(--surface)",
+              borderColor: "var(--border)",
+              color: "var(--text-soft)",
+            }}
+          >
+            <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+            <span className="truncate">Telemetry</span>
+          </button>
+        </div>
 
         <div className="flex items-center gap-1.5">
           <button

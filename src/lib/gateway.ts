@@ -1,4 +1,4 @@
-import { PublishPack, ScheduleItem, SkillInfo, ThemeOption } from "../types";
+import { PublishPack, RemoteMcpInfo, ScheduleItem, SkillInfo, ThemeOption } from "../types";
 
 export const DEFAULT_GATEWAY_URL =
   "https://ai-gateway.shashikantkashyap900.workers.dev";
@@ -180,6 +180,7 @@ export async function runAgentLoop(
   token: string,
   payload: {
     skill?: string;
+    useMcps?: string[];
     messages: Array<{ role: string; content: unknown }>;
   },
   signal?: AbortSignal,
@@ -192,6 +193,7 @@ export async function runAgentLoop(
       messages: payload.messages,
       group: "agent",
       ...(payload.skill && payload.skill !== "auto" ? { skill: payload.skill } : {}),
+      ...(Array.isArray(payload.useMcps) && payload.useMcps.length > 0 ? { use_mcps: payload.useMcps } : {}),
       max_steps: 5,
     }),
   });
@@ -506,6 +508,73 @@ export async function reviveWatchdogSubsystem(
     body: JSON.stringify(opts),
   });
   return res.json();
+}
+
+export async function saveCustomSkill(
+  baseUrl: string,
+  token: string,
+  input: {
+    id: string;
+    name?: string;
+    group?: string;
+    description?: string;
+    triggers?: string;
+    systemPrompt: string;
+  },
+): Promise<SkillInfo> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(input),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.skill;
+}
+
+export async function deleteCustomSkill(baseUrl: string, token: string, id: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/skills/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j;
+}
+
+export async function fetchRemoteMcps(baseUrl: string, token: string): Promise<RemoteMcpInfo[]> {
+  if (!token) return [];
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.mcps || [];
+}
+
+export async function saveRemoteMcp(
+  baseUrl: string,
+  token: string,
+  input: { id: string; name?: string; url: string; bearerToken?: string; enabled?: boolean },
+): Promise<RemoteMcpInfo> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify(input),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.mcp;
+}
+
+export async function deleteRemoteMcp(baseUrl: string, token: string, id: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j;
 }
 
 export async function compressImageFile(file: File): Promise<string> {

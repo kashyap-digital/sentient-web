@@ -344,7 +344,11 @@ export function App() {
         const res = await runAgentLoop(
           baseUrl,
           token,
-          { skill: activeChat.skill, messages: apiMessages },
+          {
+            skill: activeChat.skill,
+            useMcps: activeChat.activeMcps,
+            messages: apiMessages,
+          },
           controller.signal,
         );
         updateChat(cid, (c) => ({
@@ -809,6 +813,8 @@ export function App() {
             updateChat(activeChat.id, (c) => ({ ...c, skill: s }))
           }
           skills={skills}
+          pinnedMcpCount={(activeChat.activeMcps || []).length}
+          onOpenExtensions={() => setStudioTab("extensions")}
           onSend={() => submitPrompt()}
           onStop={() => abortRef.current?.abort()}
           onGenerateImage={() => handleGenerateImage()}
@@ -830,6 +836,19 @@ export function App() {
         }}
         theme={theme}
         onSelectTheme={setTheme}
+        activeMcps={activeChat.activeMcps || []}
+        onToggleChatMcp={(mcpId) =>
+          updateChat(activeChat.id, (c) => {
+            const cur = c.activeMcps || [];
+            return {
+              ...c,
+              activeMcps: cur.includes(mcpId) ? cur.filter((x) => x !== mcpId) : [...cur, mcpId],
+            };
+          })
+        }
+        onExtensionsUpdated={() => {
+          if (token) fetchSkills(baseUrl, token).then(setSkills);
+        }}
       />
     </div>
   );

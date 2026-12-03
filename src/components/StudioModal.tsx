@@ -48,6 +48,8 @@ import {
   fetchTelemetryReport,
   fetchWatchdogState,
   generatePublishPack,
+  inspectRemoteMcp,
+  refreshRemoteMcpAuth,
   registerTelegramWebhook,
   reviveWatchdogSubsystem,
   runRenderProbe,
@@ -57,6 +59,7 @@ import {
   saveRemoteMcp,
   saveRenderBridgeConfig,
   saveSchedule,
+  toggleRemoteMcpEnabled,
   triggerFullStackSync,
 } from "../lib/gateway";
 
@@ -159,6 +162,13 @@ export function StudioModal({
   const [mcpName, setMcpName] = useState("");
   const [mcpUrl, setMcpUrl] = useState("");
   const [mcpBearer, setMcpBearer] = useState("");
+  const [mcpTrust, setMcpTrust] = useState<"trusted" | "standard" | "untrusted">("standard");
+  const [mcpAllowed, setMcpAllowed] = useState("");
+  const [mcpOAuthOpen, setMcpOAuthOpen] = useState(false);
+  const [mcpOAuthTokenUrl, setMcpOAuthTokenUrl] = useState("");
+  const [mcpOAuthClientId, setMcpOAuthClientId] = useState("");
+  const [mcpOAuthRefresh, setMcpOAuthRefresh] = useState("");
+  const [inspectedMcpId, setInspectedMcpId] = useState<string | null>(null);
   const [skillsList, setSkillsList] = useState<SkillInfo[]>([]);
   const [skId, setSkId] = useState("");
   const [skName, setSkName] = useState("");
@@ -839,6 +849,60 @@ export function StudioModal({
                     className="px-3 py-1.5 rounded-lg border text-xs outline-none"
                     style={{ background: "var(--bg)", borderColor: "var(--border)" }}
                   />
+                  <select
+                    value={mcpTrust}
+                    onChange={(e) => setMcpTrust(e.target.value as "trusted" | "standard" | "untrusted")}
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    <option value="standard">Trust: Standard (Sanitized Output)</option>
+                    <option value="untrusted">Trust: Untrusted Sandbox</option>
+                    <option value="trusted">Trust: Trusted First-Party</option>
+                  </select>
+                  <input
+                    value={mcpAllowed}
+                    onChange={(e) => setMcpAllowed(e.target.value)}
+                    placeholder="Allowed tools comma list (empty = all)"
+                    className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setMcpOAuthOpen((v) => !v)}
+                    className="text-[11px] hover:underline"
+                    style={{ color: "var(--accent)" }}
+                  >
+                    {mcpOAuthOpen ? "▾ Hide OAuth2 Refresh Settings" : "▸ Configure OAuth2 / Auto-Refresh (optional)"}
+                  </button>
+                  {mcpOAuthOpen && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <input
+                        value={mcpOAuthTokenUrl}
+                        onChange={(e) => setMcpOAuthTokenUrl(e.target.value)}
+                        placeholder="OAuth Token URL (https://...)"
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                      <input
+                        value={mcpOAuthClientId}
+                        onChange={(e) => setMcpOAuthClientId(e.target.value)}
+                        placeholder="Client ID"
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                      <input
+                        type="password"
+                        value={mcpOAuthRefresh}
+                        onChange={(e) => setMcpOAuthRefresh(e.target.value)}
+                        placeholder="Refresh Token"
+                        className="px-3 py-1.5 rounded-lg border text-xs outline-none"
+                        style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -847,17 +911,36 @@ export function StudioModal({
                   onClick={async () => {
                     setExtBusy(true);
                     try {
+                      const allowedTools = mcpAllowed
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean);
                       await saveRemoteMcp(baseUrl, token, {
                         id: mcpId.trim(),
                         name: mcpName.trim() || mcpId.trim(),
                         url: mcpUrl.trim(),
+                        trustTier: mcpTrust,
+                        ...(allowedTools.length ? { allowedTools } : {}),
                         ...(mcpBearer.trim() ? { bearerToken: mcpBearer.trim() } : {}),
+                        ...(mcpOAuthTokenUrl.trim() && mcpOAuthClientId.trim()
+                          ? {
+                              oauth: {
+                                tokenUrl: mcpOAuthTokenUrl.trim(),
+                                clientId: mcpOAuthClientId.trim(),
+                                ...(mcpOAuthRefresh.trim() ? { refreshToken: mcpOAuthRefresh.trim() } : {}),
+                              },
+                            }
+                          : {}),
                       });
                       setMcpId("");
                       setMcpName("");
                       setMcpUrl("");
                       setMcpBearer("");
-                      setExtMsg("✓ Custom MCP connector saved");
+                      setMcpAllowed("");
+                      setMcpOAuthTokenUrl("");
+                      setMcpOAuthClientId("");
+                      setMcpOAuthRefresh("");
+                      setExtMsg("✓ Hardened MCP connector saved");
                       loadExtensions();
                       onExtensionsUpdated?.();
                     } catch (e) {
@@ -880,51 +963,186 @@ export function StudioModal({
                   )}
                   {mcpsList.map((m) => {
                     const selected = activeMcps.includes(m.id);
+                    const state = m.status?.state || (m.enabled ? "idle" : "disabled");
+                    const toolsCount = m.capabilities?.tools?.length ?? 0;
+                    const expanded = inspectedMcpId === m.id;
                     return (
                       <div
                         key={m.id}
-                        className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs"
+                        className="p-2.5 rounded-lg border text-xs space-y-2"
                         style={{ background: "var(--bg)", borderColor: "var(--border)" }}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="font-medium truncate">
-                            {m.name} <span className="font-mono text-[11px] opacity-65">({m.id})</span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5 font-medium">
+                              <span className="truncate">{m.name}</span>
+                              <span className="font-mono text-[10px] opacity-65">({m.id})</span>
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px] uppercase font-semibold"
+                                style={{
+                                  background:
+                                    state === "connected"
+                                      ? "rgba(34,197,94,.16)"
+                                      : state === "degraded"
+                                        ? "rgba(239,68,68,.16)"
+                                        : "var(--surface)",
+                                  color:
+                                    state === "connected"
+                                      ? "#4ade80"
+                                      : state === "degraded"
+                                        ? "#f87171"
+                                        : "var(--muted)",
+                                }}
+                              >
+                                {state}
+                              </span>
+                              <span
+                                className="px-1.5 py-0.5 rounded text-[10px]"
+                                style={{ background: "var(--surface)", color: "var(--muted)" }}
+                              >
+                                {m.trustTier || "standard"}
+                              </span>
+                            </div>
+                            <div className="text-[11px] font-mono truncate mt-0.5" style={{ color: "var(--muted)" }}>
+                              {m.url} · auth:{m.authType || "none"} · tools:{toolsCount}
+                              {m.status?.lastLatencyMs != null ? ` · ${m.status.lastLatencyMs}ms` : ""}
+                            </div>
                           </div>
-                          <div className="text-[11px] font-mono truncate" style={{ color: "var(--muted)" }}>
-                            {m.url} {m.hasAuthHeader ? "· 🔒 Bearer" : ""}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          {onToggleChatMcp && (
+                          <div className="flex flex-wrap items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => onToggleChatMcp(m.id)}
-                              className="px-2 py-1 rounded-lg border text-[11px]"
-                              style={{
-                                background: selected ? "var(--accent-soft)" : "var(--surface)",
-                                borderColor: selected ? "var(--accent)" : "var(--border)",
-                                color: selected ? "var(--accent)" : "var(--muted)",
+                              disabled={extBusy || !m.enabled}
+                              onClick={async () => {
+                                setExtBusy(true);
+                                try {
+                                  const upd = await inspectRemoteMcp(baseUrl, token, m.id);
+                                  setInspectedMcpId(m.id);
+                                  setExtMsg(
+                                    `✓ Inspected ${m.id}: ${upd.capabilities?.tools?.length ?? 0} tools, ${upd.capabilities?.resources?.length ?? 0} resources`,
+                                  );
+                                  loadExtensions();
+                                } catch (e) {
+                                  setExtMsg(`✗ ${(e as Error).message}`);
+                                } finally {
+                                  setExtBusy(false);
+                                }
                               }}
-                              title="Pin this connector to the active chat's Web Agent loop"
+                              className="px-2 py-1 rounded-lg border text-[11px] disabled:opacity-50"
+                              style={{ borderColor: "var(--border)" }}
+                              title="Handshake & discover tools, schemas, resources, prompts"
                             >
-                              {selected ? "Pinned to Chat ✓" : "Pin to Chat"}
+                              {expanded ? "Re-Inspect" : "Inspect"}
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await deleteRemoteMcp(baseUrl, token, m.id);
-                              setExtMsg(`Deleted MCP connector: ${m.id}`);
-                              loadExtensions();
-                              onExtensionsUpdated?.();
-                            }}
-                            className="p-1.5 rounded-lg border hover:bg-red-500/15"
-                            style={{ borderColor: "var(--border)" }}
-                            title="Delete MCP Connector"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-red-400" />
-                          </button>
+                            <button
+                              type="button"
+                              disabled={extBusy}
+                              onClick={async () => {
+                                await toggleRemoteMcpEnabled(baseUrl, token, m.id, !m.enabled);
+                                setExtMsg(`${m.id} ${!m.enabled ? "enabled" : "disabled"}`);
+                                loadExtensions();
+                              }}
+                              className="px-2 py-1 rounded-lg border text-[11px]"
+                              style={{ borderColor: "var(--border)" }}
+                            >
+                              {m.enabled ? "Disable" : "Enable"}
+                            </button>
+                            {m.oauthConfigured && (
+                              <button
+                                type="button"
+                                disabled={extBusy}
+                                onClick={async () => {
+                                  await refreshRemoteMcpAuth(baseUrl, token, m.id);
+                                  setExtMsg(`✓ Refreshed OAuth token for ${m.id}`);
+                                  loadExtensions();
+                                }}
+                                className="px-2 py-1 rounded-lg border text-[11px]"
+                                style={{ borderColor: "var(--border)" }}
+                              >
+                                Renew
+                              </button>
+                            )}
+                            {onToggleChatMcp && (
+                              <button
+                                type="button"
+                                onClick={() => onToggleChatMcp(m.id)}
+                                className="px-2 py-1 rounded-lg border text-[11px]"
+                                style={{
+                                  background: selected ? "var(--accent-soft)" : "var(--surface)",
+                                  borderColor: selected ? "var(--accent)" : "var(--border)",
+                                  color: selected ? "var(--accent)" : "var(--muted)",
+                                }}
+                                title="Pin this connector to the active chat's Web Agent loop"
+                              >
+                                {selected ? "Pinned ✓" : "Pin"}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                await deleteRemoteMcp(baseUrl, token, m.id);
+                                setExtMsg(`Deleted MCP connector: ${m.id}`);
+                                loadExtensions();
+                                onExtensionsUpdated?.();
+                              }}
+                              className="p-1.5 rounded-lg border hover:bg-red-500/15"
+                              style={{ borderColor: "var(--border)" }}
+                              title="Delete MCP Connector"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                            </button>
+                          </div>
                         </div>
+
+                        {expanded && m.capabilities && (
+                          <div
+                            className="p-2 rounded-lg border space-y-1.5 text-[11px]"
+                            style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold">
+                                Inspected Capabilities (Tools: {m.capabilities.tools?.length ?? 0} · Resources:{" "}
+                                {m.capabilities.resources?.length ?? 0} · Prompts: {m.capabilities.prompts?.length ?? 0})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setInspectedMcpId(null)}
+                                className="opacity-70 hover:opacity-100"
+                              >
+                                Hide
+                              </button>
+                            </div>
+                            <div className="max-h-40 overflow-y-auto space-y-1">
+                              {(m.capabilities.tools || []).map((t) => (
+                                <div key={t.name} className="flex items-center justify-between gap-2">
+                                  <span className="font-mono truncate">
+                                    {t.name}
+                                    {t.description ? ` — ${t.description}` : ""}
+                                  </span>
+                                  <span
+                                    className="px-1.5 py-0.5 rounded text-[10px] shrink-0"
+                                    style={{
+                                      background:
+                                        t.riskLevel === "consequential"
+                                          ? "rgba(239,68,68,.16)"
+                                          : t.riskLevel === "reversible"
+                                            ? "rgba(245,158,11,.16)"
+                                            : "rgba(34,197,94,.16)",
+                                      color:
+                                        t.riskLevel === "consequential"
+                                          ? "#f87171"
+                                          : t.riskLevel === "reversible"
+                                            ? "#fbbf24"
+                                            : "#4ade80",
+                                    }}
+                                  >
+                                    {t.riskLevel || "read"}
+                                    {t.permitted === false ? " · blocked" : ""}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     );
                   })}

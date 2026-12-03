@@ -99,12 +99,42 @@ export interface SkillInfo {
   updatedAt?: string;
 }
 
+export interface McpToolCap {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  riskLevel?: "read" | "reversible" | "consequential";
+  permitted?: boolean;
+}
+
 export interface RemoteMcpInfo {
   id: string;
   name: string;
   url: string;
+  transport?: "streamable_http" | "sse_http";
   enabled: boolean;
+  trustTier?: "trusted" | "standard" | "untrusted";
+  allowedTools?: string[];
+  blockedTools?: string[];
+  authType?: "none" | "bearer" | "headers" | "oauth2";
   hasAuthHeader?: boolean;
+  oauthConfigured?: boolean;
+  oauthExpiresAt?: string | null;
+  status?: {
+    state?: "idle" | "connected" | "degraded" | "disabled";
+    consecutiveFailures?: number;
+    lastLatencyMs?: number | null;
+    lastError?: string | null;
+    lastCheckedAt?: string | null;
+    reconnectCount?: number;
+  };
+  capabilities?: {
+    discoveredAt?: string | null;
+    protocolVersion?: string | null;
+    tools?: McpToolCap[];
+    resources?: Array<{ uri: string; name: string; mimeType?: string }>;
+    prompts?: Array<{ name: string; description?: string }>;
+  };
   updatedAt?: string;
 }
 

@@ -555,12 +555,65 @@ export async function fetchRemoteMcps(baseUrl: string, token: string): Promise<R
 export async function saveRemoteMcp(
   baseUrl: string,
   token: string,
-  input: { id: string; name?: string; url: string; bearerToken?: string; enabled?: boolean },
+  input: {
+    id: string;
+    name?: string;
+    url: string;
+    bearerToken?: string;
+    enabled?: boolean;
+    trustTier?: "trusted" | "standard" | "untrusted";
+    allowedTools?: string[];
+    oauth?: {
+      tokenUrl: string;
+      clientId: string;
+      clientSecret?: string;
+      refreshToken?: string;
+      scope?: string;
+    };
+  },
 ): Promise<RemoteMcpInfo> {
   const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps`, {
     method: "POST",
     headers: authHeaders(token),
     body: JSON.stringify(input),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.mcp;
+}
+
+export async function inspectRemoteMcp(baseUrl: string, token: string, id: string): Promise<RemoteMcpInfo> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps/${encodeURIComponent(id)}/inspect`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: "{}",
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.mcp;
+}
+
+export async function toggleRemoteMcpEnabled(
+  baseUrl: string,
+  token: string,
+  id: string,
+  enabled: boolean,
+): Promise<RemoteMcpInfo> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps/${encodeURIComponent(id)}/toggle`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ enabled }),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j.mcp;
+}
+
+export async function refreshRemoteMcpAuth(baseUrl: string, token: string, id: string): Promise<RemoteMcpInfo> {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/mcps/${encodeURIComponent(id)}/refresh`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: "{}",
   });
   const j = await res.json();
   if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);

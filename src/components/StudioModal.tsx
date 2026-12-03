@@ -12,14 +12,18 @@ import {
 } from "lucide-react";
 import { PublishPack, ScheduleItem, ThemeId } from "../types";
 import {
+  RenderBridgeInfo,
   THEMES,
   checkTelegramWebhook,
   deleteSchedule,
+  fetchRenderStatus,
   fetchSchedules,
   fetchStatus,
   generatePublishPack,
   registerTelegramWebhook,
+  runRenderProbe,
   runSchedule,
+  saveRenderBridgeConfig,
   saveSchedule,
 } from "../lib/gateway";
 
@@ -56,12 +60,18 @@ export function StudioModal({
   const [pubPack, setPubPack] = useState<PublishPack | null>(null);
   const [pubLoading, setPubLoading] = useState(false);
 
-  // Cron state
+  // Cron & Render state
   const [schedules, setSchedules] = useState<ScheduleItem[]>([]);
   const [scId, setScId] = useState("daily-novel");
   const [scType, setScType] = useState("novel_publish_prep");
   const [scTime, setScTime] = useState("12:00");
   const [scInput, setScInput] = useState("");
+  const [rbInfo, setRbInfo] = useState<RenderBridgeInfo>({});
+  const [rbUrl, setRbUrl] = useState("");
+  const [rbKeepWarm, setRbKeepWarm] = useState(true);
+  const [rbOffPipe, setRbOffPipe] = useState(true);
+  const [rbOffAgent, setRbOffAgent] = useState(true);
+  const [rbMsg, setRbMsg] = useState("");
 
   // Telegram state
   const [tgInfo, setTgInfo] = useState<string>("");
@@ -76,6 +86,16 @@ export function StudioModal({
     if (!openTab || !token) return;
     if (tab === "cron") {
       fetchSchedules(baseUrl, token).then(setSchedules).catch(() => {});
+      fetchRenderStatus(baseUrl, token)
+        .then((r) => {
+          const rb = r.renderBridge || {};
+          setRbInfo(rb);
+          setRbUrl(rb.url || "");
+          setRbKeepWarm(rb.keepWarm !== false);
+          setRbOffPipe(rb.offloadDeepPipelines !== false);
+          setRbOffAgent(rb.offloadDeepAgents !== false);
+        })
+        .catch(() => {});
     }
     if (tab === "telegram") {
       checkTelegramWebhook(baseUrl, token)
@@ -131,7 +151,7 @@ export function StudioModal({
           {[
             { id: "connect", label: "Connect & Themes", icon: KeyRound },
             { id: "publish", label: "Novel Publish", icon: BookOpen },
-            { id: "cron", label: "Cron Jobs", icon: CalendarClock },
+            { id: "cron", label: "Cron & Render", icon: CalendarClock },
             { id: "telegram", label: "Telegram Bot", icon: Send },
           ].map((item) => {
             const Icon = item.icon;
@@ -347,7 +367,132 @@ export function StudioModal({
           )}
 
           {tab === "cron" && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {/* Render Heavy-Task Bridge */}
+              <div
+                className="p-3.5 rounded-2xl border space-y-2.5"
+                style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-semibold text-xs">
+                    Render.com Heavy-Task Bridge (Deep Agents, Pipelines &amp; Web Fetch)
+                  </h4>
+                  <span
+                    className="text-[11px] px-2 py-0.5 rounded-full border"
+                    style={{
+                      borderColor: "var(--border)",
+                      color: rbInfo.configured
+                        ? rbInfo.warm
+                          ? "var(--ok)"
+                          : "var(--accent)"
+                        : "var(--muted)",
+                    }}
+                  >
+                    {rbInfo.configured
+                      ? rbInfo.warm
+                        ? `WARM (${rbInfo.lastLatencyMs ?? 0}ms)`
+                        : "CONFIGURED"
+                      : "NOT CONNECTED"}
+                  </span>
+                </div>
+                <input
+                  value={rbUrl}
+                  onChange={(e) => setRbUrl(e.target.value)}
+                  placeholder="https://ai-gateway-render.onrender.com"
+                  className="w-full px-3 py-2 rounded-xl border outline-none text-xs"
+                  style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                />
+                <div className="flex flex-wrap gap-3 text-[11.5px]" style={{ color: "var(--text-soft)" }}>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rbKeepWarm}
+                      onChange={(e) => setRbKeepWarm(e.target.checked)}
+                    />
+                    Keep-Warm (10m cron)
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rbOffPipe}
+                      onChange={(e) => setRbOffPipe(e.target.checked)}
+                    />
+                    Offload Pipelines
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={rbOffAgent}
+                      onChange={(e) => setRbOffAgent(e.target.checked)}
+                    />
+                    Offload Deep Agents
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setRbMsg("Saving Render Bridge URL...");
+                      try {
+                        await saveRenderBridgeConfig(baseUrl, token, {
+                          url: rbUrl.trim(),
+                          keepWarm: rbKeepWarm,
+                          offloadDeepPipelines: rbOffPipe,
+                          offloadDeepAgents: rbOffAgent,
+                        });
+                        const st = await fetchRenderStatus(baseUrl, token, true);
+                        setRbInfo(st.renderBridge || {});
+                        setRbMsg(
+                          st.renderBridge?.warm
+                            ? `✓ Connected & Warm (${st.renderBridge.lastLatencyMs}ms)`
+                            : "✓ Saved to Gateway KV (waking/checking Render /health)",
+                        );
+                      } catch (e) {
+                        setRbMsg(`✗ ${(e as Error).message}`);
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-xl font-medium text-xs"
+                    style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                  >
+                    Connect Render URL
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setRbMsg("Pinging Render /health...");
+                      const st = await fetchRenderStatus(baseUrl, token, true);
+                      setRbInfo(st.renderBridge || {});
+                      setRbMsg(JSON.stringify(st.renderBridge));
+                    }}
+                    className="px-3 py-1.5 rounded-xl border text-xs"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    Ping /health
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setRbMsg("Running 26-provider probe via Render...");
+                      const pr = await runRenderProbe(baseUrl, token);
+                      setRbMsg(
+                        pr.ok
+                          ? `✓ Probe OK via Render in ${pr.latencyMs}ms`
+                          : `⚠ ${pr.reason || JSON.stringify(pr)}`,
+                      );
+                    }}
+                    className="px-3 py-1.5 rounded-xl border text-xs"
+                    style={{ background: "var(--bg)", borderColor: "var(--border)" }}
+                  >
+                    Run 26-Provider Probe
+                  </button>
+                </div>
+                {rbMsg && (
+                  <div className="text-[11px] break-all" style={{ color: "var(--muted)" }}>
+                    {rbMsg}
+                  </div>
+                )}
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   value={scId}

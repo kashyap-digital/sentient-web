@@ -310,6 +310,57 @@ export async function registerTelegramWebhook(baseUrl: string, token: string) {
   return res.json();
 }
 
+export interface RenderBridgeInfo {
+  configured?: boolean;
+  enabled?: boolean;
+  url?: string;
+  keepWarm?: boolean;
+  offloadDeepPipelines?: boolean;
+  offloadDeepAgents?: boolean;
+  warm?: boolean;
+  circuitOpen?: boolean;
+  lastLatencyMs?: number | null;
+}
+
+export async function fetchRenderStatus(
+  baseUrl: string,
+  token: string,
+  ping = false,
+): Promise<{ ok: boolean; renderBridge: RenderBridgeInfo }> {
+  const q = ping ? "?ping=true" : "";
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/render/status${q}`, {
+    headers: authHeaders(token),
+  });
+  return res.json();
+}
+
+export async function saveRenderBridgeConfig(
+  baseUrl: string,
+  token: string,
+  rb: {
+    url: string;
+    keepWarm?: boolean;
+    offloadDeepPipelines?: boolean;
+    offloadDeepAgents?: boolean;
+  },
+) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/manager`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: JSON.stringify({ renderBridge: rb }),
+  });
+  return res.json();
+}
+
+export async function runRenderProbe(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/render/probe`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: "{}",
+  });
+  return res.json();
+}
+
 export async function compressImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

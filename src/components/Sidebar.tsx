@@ -236,7 +236,7 @@ export function Sidebar({
             }}
           >
             <CalendarClock className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
-            <span className="truncate">Cron Jobs</span>
+            <span className="truncate">Cron &amp; Render</span>
           </button>
         </div>
 

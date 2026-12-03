@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  Activity,
   Check,
   Copy,
   Download,
@@ -27,7 +28,7 @@ import {
 import { Sidebar } from "./components/Sidebar";
 import { Composer } from "./components/Composer";
 import { MarkdownBody } from "./components/MarkdownBody";
-import { StudioModal } from "./components/StudioModal";
+import { StudioModal, StudioTabId } from "./components/StudioModal";
 
 const STORAGE_CHATS = "sentient_chats_v2";
 const STORAGE_URL = "sentient_gateway_url";
@@ -97,9 +98,7 @@ export function App() {
   const [isStreaming, setIsStreaming] = useState(false);
   const [openDesktopSb, setOpenDesktopSb] = useState(true);
   const [openMobileSb, setOpenMobileSb] = useState(false);
-  const [studioTab, setStudioTab] = useState<"connect" | "publish" | "cron" | "telegram" | null>(
-    null,
-  );
+  const [studioTab, setStudioTab] = useState<StudioTabId | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
 
@@ -502,6 +501,19 @@ export function App() {
               title="New chat"
             >
               <SquarePen className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setStudioTab("telemetry")}
+              className="p-2 rounded-xl border hover:opacity-85 transition"
+              style={{
+                background: "var(--surface)",
+                borderColor: "var(--border)",
+                color: "var(--text-soft)",
+              }}
+              title="Telemetry, Debug Logs & Full Sync"
+            >
+              <Activity className="w-4 h-4" style={{ color: "var(--accent)" }} />
             </button>
             <button
               type="button"

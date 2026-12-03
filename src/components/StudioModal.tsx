@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   BookOpen,
   CalendarClock,
   Check,
   ExternalLink,
   KeyRound,
   Play,
+  RefreshCw,
   Send,
   Trash2,
   X,
@@ -14,21 +16,27 @@ import { PublishPack, ScheduleItem, ThemeId } from "../types";
 import {
   RenderBridgeInfo,
   THEMES,
+  TelemetryReport,
   checkTelegramWebhook,
+  clearServerLogs,
   deleteSchedule,
   fetchRenderStatus,
   fetchSchedules,
   fetchStatus,
+  fetchTelemetryReport,
   generatePublishPack,
   registerTelegramWebhook,
   runRenderProbe,
   runSchedule,
   saveRenderBridgeConfig,
   saveSchedule,
+  triggerFullStackSync,
 } from "../lib/gateway";
 
+export type StudioTabId = "connect" | "publish" | "cron" | "telemetry" | "telegram";
+
 interface StudioModalProps {
-  openTab: "connect" | "publish" | "cron" | "telegram" | null;
+  openTab: StudioTabId | null;
   onClose: () => void;
   baseUrl: string;
   token: string;
@@ -46,9 +54,7 @@ export function StudioModal({
   theme,
   onSelectTheme,
 }: StudioModalProps) {
-  const [tab, setTab] = useState<"connect" | "publish" | "cron" | "telegram">(
-    openTab || "connect",
-  );
+  const [tab, setTab] = useState<StudioTabId>(openTab || "connect");
   const [draftUrl, setDraftUrl] = useState(baseUrl);
   const [draftTok, setDraftTok] = useState(token);
   const [statusMsg, setStatusMsg] = useState("");
@@ -73,8 +79,21 @@ export function StudioModal({
   const [rbOffAgent, setRbOffAgent] = useState(true);
   const [rbMsg, setRbMsg] = useState("");
 
-  // Telegram state
+  // Telegram & Telemetry state
   const [tgInfo, setTgInfo] = useState<string>("");
+  const [telReport, setTelReport] = useState<TelemetryReport | null>(null);
+  const [logLevel, setLogLevel] = useState("all");
+  const [logSource, setLogSource] = useState("all");
+  const [logQuery, setLogQuery] = useState("");
+  const [autoPoll, setAutoPoll] = useState(false);
+  const [syncMsg, setSyncMsg] = useState("");
+
+  const loadTelemetry = useCallback(() => {
+    if (!token) return;
+    fetchTelemetryReport(baseUrl, token, { level: logLevel, source: logSource, q: logQuery })
+      .then(setTelReport)
+      .catch((e) => setSyncMsg(`✗ ${(e as Error).message}`));
+  }, [baseUrl, token, logLevel, logSource, logQuery]);
 
   useEffect(() => {
     if (openTab) setTab(openTab);
@@ -97,12 +116,21 @@ export function StudioModal({
         })
         .catch(() => {});
     }
+    if (tab === "telemetry") {
+      loadTelemetry();
+    }
     if (tab === "telegram") {
       checkTelegramWebhook(baseUrl, token)
         .then((j) => setTgInfo(JSON.stringify(j, null, 2)))
         .catch(() => {});
     }
-  }, [openTab, tab, baseUrl, token]);
+  }, [openTab, tab, baseUrl, token, loadTelemetry]);
+
+  useEffect(() => {
+    if (!openTab || tab !== "telemetry" || !autoPoll || !token) return;
+    const t = setInterval(loadTelemetry, 5000);
+    return () => clearInterval(t);
+  }, [openTab, tab, autoPoll, token, loadTelemetry]);
 
   if (!openTab) return null;
 
@@ -150,6 +178,7 @@ export function StudioModal({
         >
           {[
             { id: "connect", label: "Connect & Themes", icon: KeyRound },
+            { id: "telemetry", label: "Telemetry & Logs", icon: Activity },
             { id: "publish", label: "Novel Publish", icon: BookOpen },
             { id: "cron", label: "Cron & Render", icon: CalendarClock },
             { id: "telegram", label: "Telegram Bot", icon: Send },
@@ -596,6 +625,199 @@ export function StudioModal({
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "telemetry" && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                {[
+                  {
+                    k: "Requests / OK",
+                    v: `${telReport?.telemetry.totalRequests ?? 0} (${telReport?.telemetry.successRate ?? 100}%)`,
+                  },
+                  {
+                    k: "Cache Hit Rate",
+                    v: `${telReport?.telemetry.cacheHits ?? 0} (${telReport?.telemetry.cacheHitRate ?? 0}%)`,
+                  },
+                  {
+                    k: "Workers AI Neurons",
+                    v: `${telReport?.quota?.workersAiNeuronsToday ?? 0}/${telReport?.quota?.workersAiSoftCap ?? 8500}`,
+                  },
+                  {
+                    k: "Render Companion",
+                    v: telReport?.renderBridge?.configured
+                      ? telReport.renderMetrics
+                        ? `WARM (${telReport.renderMetrics.memoryMB ?? "-"}MB)`
+                        : telReport.renderBridge.warm
+                          ? `WARM (${telReport.renderBridge.lastLatencyMs ?? 0}ms)`
+                          : "IDLE"
+                      : "Edge Only",
+                  },
+                ].map((kpi) => (
+                  <div
+                    key={kpi.k}
+                    className="p-2.5 rounded-xl border"
+                    style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                  >
+                    <div className="text-[11px]" style={{ color: "var(--muted)" }}>
+                      {kpi.k}
+                    </div>
+                    <div className="font-semibold text-xs mt-0.5 truncate">{kpi.v}</div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setSyncMsg("Synchronizing catalog, KV & Render...");
+                    try {
+                      const r = await triggerFullStackSync(baseUrl, token);
+                      setSyncMsg(
+                        `✓ Synced at ${r.syncedAt?.slice(11, 19) || "now"} · Evo v${r.evolution?.epoch ?? "-"} · Render: ${r.render?.offloaded ? "reloaded" : r.render?.reason || "edge-only"}`,
+                      );
+                      loadTelemetry();
+                    } catch (e) {
+                      setSyncMsg(`✗ ${(e as Error).message}`);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-medium text-xs"
+                  style={{ background: "var(--accent)", color: "var(--accent-ink)" }}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" /> Sync Full Stack
+                </button>
+                <button
+                  type="button"
+                  onClick={loadTelemetry}
+                  className="px-3 py-1.5 rounded-xl border text-xs"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  Refresh
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoPoll((v) => !v)}
+                  className="px-3 py-1.5 rounded-xl border text-xs"
+                  style={{
+                    background: autoPoll ? "var(--accent-soft)" : "var(--surface)",
+                    borderColor: autoPoll ? "var(--accent)" : "var(--border)",
+                    color: autoPoll ? "var(--accent)" : "var(--text-soft)",
+                  }}
+                >
+                  {autoPoll ? "Live 5s: ON" : "Live 5s: OFF"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigator.clipboard?.writeText(JSON.stringify(telReport, null, 2))}
+                  className="px-3 py-1.5 rounded-xl border text-xs"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  Copy JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearServerLogs(baseUrl, token);
+                    loadTelemetry();
+                  }}
+                  className="px-3 py-1.5 rounded-xl border text-xs"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  Flush Logs
+                </button>
+              </div>
+
+              {syncMsg && (
+                <div className="text-xs px-2.5 py-1.5 rounded-lg border" style={{ borderColor: "var(--border)", color: "var(--muted)" }}>
+                  {syncMsg}
+                </div>
+              )}
+
+              {/* Filters */}
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={logLevel}
+                  onChange={(e) => setLogLevel(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl border text-xs"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  <option value="all">All Levels</option>
+                  <option value="error">Errors Only</option>
+                  <option value="warn">Warnings</option>
+                  <option value="info">Info</option>
+                </select>
+                <select
+                  value={logSource}
+                  onChange={(e) => setLogSource(e.target.value)}
+                  className="px-2.5 py-1.5 rounded-xl border text-xs"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  <option value="all">All Sources</option>
+                  <option value="edge">Edge</option>
+                  <option value="render">Render</option>
+                  <option value="cron">Cron</option>
+                  <option value="telegram">Telegram</option>
+                  <option value="sync">Sync</option>
+                </select>
+                <input
+                  value={logQuery}
+                  onChange={(e) => setLogQuery(e.target.value)}
+                  placeholder="Filter logs by model, provider, error..."
+                  className="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border text-xs outline-none"
+                  style={{ background: "var(--surface)", borderColor: "var(--border)" }}
+                />
+              </div>
+
+              {/* Unified Log Stream */}
+              <div
+                className="rounded-xl border divide-y max-h-72 overflow-y-auto font-mono text-[11.5px]"
+                style={{ background: "var(--code-bg)", borderColor: "var(--border)", color: "#e6edf3" }}
+              >
+                {(!telReport?.debugLogs || telReport.debugLogs.length === 0) && (
+                  <div className="p-3 opacity-60">No matching debug logs yet.</div>
+                )}
+                {(telReport?.debugLogs || []).map((log) => (
+                  <div key={log.id} className="p-2.5 border-white/10 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="opacity-55">{(log.ts || "").slice(11, 19)}</span>
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[10px] uppercase font-bold"
+                        style={{
+                          background:
+                            log.level === "error"
+                              ? "rgba(239,68,68,.22)"
+                              : log.level === "warn"
+                                ? "rgba(245,158,11,.22)"
+                                : "rgba(34,197,94,.16)",
+                          color:
+                            log.level === "error"
+                              ? "#fca5a5"
+                              : log.level === "warn"
+                                ? "#fcd34d"
+                                : "#86efac",
+                        }}
+                      >
+                        {log.level}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/10 text-[10px] uppercase">
+                        {log.source}
+                      </span>
+                      <span className="opacity-85">
+                        {log.group} · {log.provider}/{log.model}
+                      </span>
+                      {log.latencyMs != null && (
+                        <span className="opacity-55 ml-auto">{log.latencyMs}ms</span>
+                      )}
+                    </div>
+                    <div className="break-words">{log.message}</div>
+                    {log.detail && (
+                      <div className="text-[10.5px] opacity-65 break-all">{log.detail}</div>
+                    )}
                   </div>
                 ))}
               </div>

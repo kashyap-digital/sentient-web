@@ -361,6 +361,88 @@ export async function runRenderProbe(baseUrl: string, token: string) {
   return res.json();
 }
 
+export interface DebugLogEntry {
+  id: string;
+  ts: string;
+  level: "info" | "warn" | "error";
+  source: string;
+  group?: string;
+  provider?: string;
+  model?: string;
+  status?: number | null;
+  latencyMs?: number | null;
+  message: string;
+  detail?: string | null;
+}
+
+export interface TelemetryReport {
+  ok: boolean;
+  now: string;
+  isolateUptimeSec: number;
+  telemetry: {
+    totalRequests: number;
+    ok: number;
+    fail: number;
+    cacheHits: number;
+    promptTokens: number;
+    completionTokens: number;
+    successRate: number;
+    cacheHitRate: number;
+  };
+  quota?: {
+    workersAiNeuronsToday?: number;
+    workersAiSoftCap?: number;
+    savedTokensEst?: number;
+  };
+  renderBridge?: RenderBridgeInfo;
+  renderMetrics?: {
+    uptimeSec?: number;
+    memoryMB?: number;
+    activeJobs?: number;
+    totalJobs?: number;
+    loadedProvidersCount?: number;
+  } | null;
+  activeCooldowns?: Array<{ provider: string; status?: number; reason?: string; retryInSec?: number }>;
+  schedulesCount?: number;
+  anomaliesCount?: number;
+  modelLeaderboard?: Array<{ target: string; ewmaLatencyMs: number; ewmaSuccess: number }>;
+  debugLogs?: DebugLogEntry[];
+}
+
+export async function fetchTelemetryReport(
+  baseUrl: string,
+  token: string,
+  params?: { level?: string; source?: string; q?: string },
+): Promise<TelemetryReport> {
+  const sp = new URLSearchParams({ render: "true", limit: "60" });
+  if (params?.level && params.level !== "all") sp.set("level", params.level);
+  if (params?.source && params.source !== "all") sp.set("source", params.source);
+  if (params?.q?.trim()) sp.set("q", params.q.trim());
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/telemetry?${sp.toString()}`, {
+    headers: authHeaders(token),
+  });
+  const j = await res.json();
+  if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
+  return j;
+}
+
+export async function triggerFullStackSync(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/sync/all`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: "{}",
+  });
+  return res.json();
+}
+
+export async function clearServerLogs(baseUrl: string, token: string) {
+  const res = await fetch(`${baseUrl.replace(/\/+$/, "")}/v1/admin/logs`, {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  return res.json();
+}
+
 export async function compressImageFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  Activity,
   BookOpen,
   CalendarClock,
   MessageSquare,
@@ -13,6 +14,7 @@ import {
 } from "lucide-react";
 import { ChatSession, ThemeId } from "../types";
 import { THEMES } from "../lib/gateway";
+import { StudioTabId } from "./StudioModal";
 
 interface SidebarProps {
   openDesktop: boolean;
@@ -27,7 +29,7 @@ interface SidebarProps {
   theme: ThemeId;
   onCycleTheme: () => void;
   connected: boolean;
-  onOpenStudio: (tab: "connect" | "publish" | "cron" | "telegram") => void;
+  onOpenStudio: (tab: StudioTabId) => void;
 }
 
 export function Sidebar({
@@ -239,6 +241,23 @@ export function Sidebar({
             <span className="truncate">Cron &amp; Render</span>
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            onOpenStudio("telemetry");
+            onCloseMobile();
+          }}
+          className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs border transition hover:opacity-90"
+          style={{
+            background: "var(--surface)",
+            borderColor: "var(--border)",
+            color: "var(--text-soft)",
+          }}
+        >
+          <Activity className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--accent)" }} />
+          <span className="truncate">Telemetry, Logs &amp; Sync</span>
+        </button>
 
         <div className="flex items-center gap-1.5">
           <button

@@ -270,7 +270,7 @@ export const useAccessStore = createPersistStore(
 
           return res;
         })
-        .then((res: DangerConfig) => {
+        .then((res: Record<string, any>) => {
           console.log("[Config] got config from server", res);
           set(() => ({ ...res }));
         })
